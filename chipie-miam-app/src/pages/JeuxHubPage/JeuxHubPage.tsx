@@ -12,7 +12,7 @@ const ZONES = [
       { id: 'labyrinthe', path: '/jeu/labyrinthe',  emoji: '🌀', title: 'Labyrinthe',         desc: 'Guidez Chipie vers son repas' },
       { id: 'course',     path: '/jeu/course',      emoji: '🏃', title: "Course d'obstacles", desc: 'Saute, collecte, esquive !' },
       { id: 'saute-carotte', path: '/jeu/saute-carotte', emoji: '🥕', title: 'Saute-carotte', desc: 'Rebondis du potager jusqu’à la lune !' },
-      { id: 'cache-cache', path: '/jeu/cache-cache', emoji: '🌿', title: 'Cache-cache', desc: 'Retrouve Chipie sous le bon buisson' },
+      { id: 'cache-cache', path: '/jeu/cache-cache', emoji: '🌿', title: 'Cache-cache', desc: 'Retrouve Chipie au jardin' },
     ],
   },
   {

@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import styles from './ChipieCharacter.module.css'
 
-export type ChipieMood = 'happy' | 'sleep' | 'eat' | 'surprised' | 'love' | 'sad'
+export type ChipieMood = 'happy' | 'sleep' | 'eat' | 'surprised' | 'love' | 'sad' | 'tease'
 
 interface Props {
   mood?: ChipieMood
@@ -21,6 +21,7 @@ const LABELS: Record<ChipieMood, string> = {
   surprised: 'Chipie, surprise',
   love: 'Chipie, amoureuse',
   sad: 'Chipie, triste',
+  tease: 'Chipie tire la langue',
 }
 
 // Couleurs inspirées de sa photo : pelage noir, museau fauve, intérieur des oreilles brun, pattes crème
@@ -104,7 +105,7 @@ export default function ChipieCharacter({ mood = 'happy', size = 160, animated =
       <ellipse cx="100" cy="103" rx="26" ry="19" fill={`url(#${gMuzzle})`} />
 
       {/* joues */}
-      {(mood === 'happy' || mood === 'eat' || mood === 'love') && (
+      {(mood === 'happy' || mood === 'eat' || mood === 'love' || mood === 'tease') && (
         <>
           <ellipse cx="70" cy="95" rx="8" ry="5" fill="rgba(214,120,112,0.30)" />
           <ellipse cx="130" cy="95" rx="8" ry="5" fill="rgba(214,120,112,0.30)" />
@@ -125,7 +126,8 @@ export default function ChipieCharacter({ mood = 'happy', size = 160, animated =
           </>
         ) : (
           <>
-            {[80, 120].map(cx => (
+            {mood === 'tease' && <path d="M112 78 q9 -8 18 0" stroke={CREAM} strokeWidth="2.8" fill="none" strokeLinecap="round" />}
+            {(mood === 'tease' ? [80] : [80, 120]).map(cx => (
               <g key={cx}>
                 <ellipse cx={cx} cy="77" rx={bigEyes ? 9 : 7.5} ry={bigEyes ? 11.5 : 9.5} fill="#07070a" />
                 <circle cx={cx} cy="78" r={bigEyes ? 6.5 : 5.2} fill="#4b2f22" />
@@ -157,6 +159,13 @@ export default function ChipieCharacter({ mood = 'happy', size = 160, animated =
         <ellipse cx="100" cy="110" rx="4" ry="5.5" fill="#3a2823" />
       ) : mood === 'sad' ? (
         <path d="M100 101 V104 M100 104 q-7 -5 -14 1 M100 104 q7 -5 14 1" stroke="#4a342d" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+      ) : mood === 'tease' ? (
+        <>
+          <path d="M100 101 V105" stroke="#4a342d" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M93 108 Q92 125 101 125 Q110 125 108 108 Z" fill="#ff7a92" />
+          <path d="M100.5 110 V119" stroke="#d9556f" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M86 105 Q100 112 114 105" stroke="#4a342d" strokeWidth="2" fill="none" strokeLinecap="round" />
+        </>
       ) : mood === 'eat' ? (
         <g className={styles.chew}>
           <path d="M100 101 V104" stroke="#4a342d" strokeWidth="1.8" strokeLinecap="round" />

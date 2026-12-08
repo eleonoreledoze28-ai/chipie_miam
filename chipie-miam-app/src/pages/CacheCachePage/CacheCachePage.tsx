@@ -1,173 +1,201 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import GameShell, { GameResult } from '../../components/GameShell/GameShell'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import ChipieCharacter from '../../components/ChipieCharacter/ChipieCharacter'
 import { useBestScore } from '../../hooks/useBestScore'
 import { useProfil } from '../../hooks/useProfil'
-import { haptic } from '../../services/haptics'
+import { confetti } from '../../services/confetti'
 import { playSfx } from '../../services/sfx'
+import Hideout, { Ears } from './Hideout'
+import Scenery from './Scenery'
+import SeekGame from './SeekGame'
+import ShellGame from './ShellGame'
+import { LEVELS, ROUNDS, SEEK_ROUNDS, WORLDS } from './levels'
 import styles from './CacheCachePage.module.css'
 
-type Phase = 'ready' | 'run' | 'guess' | 'result' | 'over'
+const STARS_KEY = 'chipie-cachecache-etoiles'
 
-const CUPS = 3
-const LIVES = 3
-const DEFAULT_AVATAR = `${import.meta.env.BASE_URL}chipie-avatar.jpeg`
+function readStars(): number[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(STARS_KEY) || '[]')
+    return LEVELS.map((_, i) => (Array.isArray(list) && typeof list[i] === 'number' ? list[i] : 0))
+  } catch { return LEVELS.map(() => 0) }
+}
 
-const sleep = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms) })
-
-const swapCount = (round: number) => Math.min(14, 4 + Math.floor(round * 1.5))
-const swapDuration = (round: number) => Math.max(200, 520 - round * 35)
-
-const IDENTITY = Array.from({ length: CUPS }, (_, i) => i)
+type Screen =
+  | { name: 'menu' }
+  | { name: 'map' }
+  | { name: 'level'; index: number; run: number }
+  | { name: 'endless'; run: number }
+  | { name: 'seek'; run: number }
+  | { name: 'end'; mode: 'level' | 'endless' | 'seek'; index: number; stars: number; title: string; line: string; record: boolean }
 
 export default function CacheCachePage() {
+  const navigate = useNavigate()
   const { profil } = useProfil()
-  const { best, submit } = useBestScore('chipie-cachecache-best')
-  const avatar = profil.avatar || DEFAULT_AVATAR
+  const endless = useBestScore('chipie-cachecache-best')
+  const garden = useBestScore('chipie-cachecache-jardin')
+  const [screen, setScreen] = useState<Screen>({ name: 'menu' })
+  const [stars, setStars] = useState(readStars)
+  const [shownStars, setShownStars] = useState(0)
 
-  const [phase, setPhase] = useState<Phase>('ready')
-  const [round, setRound] = useState(0)          // manches réussies
-  const [lives, setLives] = useState(LIVES)
-  const [slots, setSlots] = useState<number[]>(IDENTITY) // slots[buisson] = emplacement
-  const [target, setTarget] = useState(1)        // buisson où se cache Chipie
-  const [lifted, setLifted] = useState<number[]>([])
-  const [picked, setPicked] = useState<number | null>(null)
-  const [isRecord, setIsRecord] = useState(false)
+  const totalStars = stars.reduce((a, b) => a + b, 0)
+  /** un niveau s'ouvre quand le précédent a au moins une étoile */
+  const unlocked = (i: number) => i === 0 || stars[i - 1] > 0
 
-  const slotsRef = useRef<number[]>(IDENTITY)
-  const roundRef = useRef(0)
+  const playLevel = useCallback((index: number) => setScreen(s => ({ name: 'level', index, run: 'run' in s ? s.run + 1 : Date.now() })), [])
 
-  const writeSlots = useCallback((next: number[]) => { slotsRef.current = next; setSlots(next) }, [])
-
-  const startRound = useCallback((currentRound: number) => {
-    const hideAt = Math.floor(Math.random() * CUPS)
-    roundRef.current = currentRound
-    writeSlots(IDENTITY)
-    setTarget(hideAt)
-    setPicked(null)
-    setLifted([hideAt]) // on montre où elle se cache
-    setPhase('run')
-  }, [writeSlots])
-
-  const start = useCallback(() => {
-    setRound(0)
-    setLives(LIVES)
-    setIsRecord(false)
-    startRound(0)
-  }, [startRound])
-
-  // Déroulé d'une manche : montrer, mélanger, puis laisser deviner
-  useEffect(() => {
-    if (phase !== 'run') return
-    let cancelled = false
-
-    ;(async () => {
-      await sleep(1200)
-      if (cancelled) return
-      setLifted([])
-      await sleep(400)
-
-      const duration = swapDuration(roundRef.current)
-      for (let i = 0; i < swapCount(roundRef.current); i++) {
-        if (cancelled) return
-        const a = Math.floor(Math.random() * CUPS)
-        let b = Math.floor(Math.random() * (CUPS - 1))
-        if (b >= a) b++
-        const next = [...slotsRef.current]
-        ;[next[a], next[b]] = [next[b], next[a]]
-        writeSlots(next)
-        playSfx('swap')
-        await sleep(duration + 60)
-      }
-      if (!cancelled) setPhase('guess')
-    })()
-
-    return () => { cancelled = true }
-  }, [phase, writeSlots])
-
-  const guess = (cup: number) => {
-    if (phase !== 'guess') return
-    setPicked(cup)
-    setLifted(cup === target ? [target] : [cup, target])
-    setPhase('result')
-
-    if (cup === target) {
-      setRound(r => r + 1)
-      playSfx('chime')
-      haptic('success')
-    } else if (lives <= 1) {
-      setLives(0)
-      const record = submit(roundRef.current)
-      setIsRecord(record)
-      setPhase('over')
-      playSfx('error')
-      haptic(record ? 'win' : 'error')
-    } else {
-      setLives(l => l - 1)
-      playSfx('error')
-      haptic('error')
+  const finishLevel = (index: number, successes: number) => {
+    const record = successes > stars[index]
+    if (record) {
+      const next = [...stars]
+      next[index] = successes
+      localStorage.setItem(STARS_KEY, JSON.stringify(next))
+      setStars(next)
     }
+    setShownStars(0)
+    setScreen({
+      name: 'end', mode: 'level', index, stars: successes,
+      title: successes === ROUNDS ? 'Parfait !' : successes > 0 ? 'Niveau réussi !' : 'Raté…',
+      line: `Trouvée ${successes} fois sur ${ROUNDS}`,
+      record: record && successes === ROUNDS,
+    })
   }
 
-  const found = picked === target
+  const finishEndless = (successes: number) => {
+    const record = endless.submit(successes)
+    setShownStars(0)
+    setScreen({
+      name: 'end', mode: 'endless', index: 0,
+      stars: [3, 6, 10].filter(n => successes >= n).length,
+      title: 'Plus de vies !',
+      line: `${successes} manche${successes > 1 ? 's' : ''} réussie${successes > 1 ? 's' : ''}`,
+      record,
+    })
+  }
+
+  const finishSeek = (total: number, found: number) => {
+    const record = garden.submit(total)
+    setShownStars(0)
+    setScreen({
+      name: 'end', mode: 'seek', index: 0,
+      stars: [5, 9, 12].filter(n => total >= n).length,
+      title: found === SEEK_ROUNDS ? 'Fin limier !' : 'Belle recherche !',
+      line: `Trouvée dans ${found} jardin${found > 1 ? 's' : ''} sur ${SEEK_ROUNDS} · ${total} ⭐`,
+      record,
+    })
+  }
+
+  const earned = screen.name === 'end' ? screen.stars : 0
+  const isRecord = screen.name === 'end' && screen.record
+  useEffect(() => {
+    if (screen.name !== 'end') return
+    const timers = Array.from({ length: earned }, (_, i) => window.setTimeout(() => {
+      setShownStars(i + 1)
+      playSfx('chime')
+    }, 400 + i * 380))
+    if (isRecord) confetti()
+    return () => timers.forEach(window.clearTimeout)
+  }, [screen.name, earned, isRecord])
+
+  const backButton = (label: string, action: () => void) => (
+    <div className={styles.topBar}>
+      <button className={styles.back} onClick={action}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" width="20" height="20"><path d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
+        {label}
+      </button>
+    </div>
+  )
+
+  if (screen.name === 'level') {
+    return <ShellGame key={screen.run} levelIndex={screen.index} name={profil.nom} onFinish={successes => finishLevel(screen.index, successes)} onQuit={() => setScreen({ name: 'map' })} />
+  }
+  if (screen.name === 'endless') {
+    return <ShellGame key={screen.run} levelIndex={null} name={profil.nom} onFinish={finishEndless} onQuit={() => setScreen({ name: 'menu' })} />
+  }
+  if (screen.name === 'seek') {
+    return <SeekGame key={screen.run} name={profil.nom} onFinish={finishSeek} onQuit={() => setScreen({ name: 'menu' })} />
+  }
+
+  if (screen.name === 'map') {
+    return (
+      <div className={styles.page}>
+        {backButton('Menu', () => setScreen({ name: 'menu' }))}
+        <h2 className={styles.mapTitle}>Les niveaux <span>⭐ {totalStars}/{LEVELS.length * ROUNDS}</span></h2>
+        {WORLDS.map((world, w) => (
+          <section key={world.id} className={styles.worldCard}>
+            <Scenery world={world.id} view="0 40 300 130" />
+            <h3 className={styles.worldName}>{world.name}</h3>
+            <div className={styles.levelRow}>
+              {LEVELS.map((level, i) => level.world === w && (
+                <button
+                  key={i}
+                  className={`${styles.levelBtn} ${unlocked(i) ? '' : styles.levelLocked} ${unlocked(i) && stars[i] === 0 ? styles.levelNext : ''}`}
+                  onClick={() => playLevel(i)}
+                  disabled={!unlocked(i)}
+                  aria-label={`Niveau ${i + 1}, ${unlocked(i) ? `${stars[i]} étoiles` : 'verrouillé'}`}
+                >
+                  <b>{unlocked(i) ? i + 1 : '🔒'}</b>
+                  <span>{[1, 2, 3].map(s => <i key={s} className={stars[i] >= s ? styles.levelStarOn : ''}>★</i>)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    )
+  }
+
+  if (screen.name === 'end') {
+    const { mode, index } = screen
+    const hasNext = mode === 'level' && index + 1 < LEVELS.length && stars[index] > 0
+    const replay = () => {
+      if (mode === 'level') playLevel(index)
+      else setScreen(mode === 'seek' ? { name: 'seek', run: Date.now() } : { name: 'endless', run: Date.now() })
+    }
+    return (
+      <div className={styles.page}>
+        <div className={styles.endScreen}>
+          <ChipieCharacter mood={screen.stars >= 3 ? 'love' : screen.stars >= 1 ? 'happy' : 'tease'} size={130} />
+          <h2 className={styles.endTitle}>{screen.title}</h2>
+          <div className={styles.starsRow} aria-label={`${screen.stars} étoiles sur 3`}>
+            {[1, 2, 3].map(i => <span key={i} className={`${styles.star} ${shownStars >= i ? styles.starOn : ''}`}>★</span>)}
+          </div>
+          {screen.record && <div className={styles.newRecord}>🏆 {mode === 'level' ? 'Sans faute !' : 'Nouveau record !'}</div>}
+          <p className={styles.endLine}>{screen.line}</p>
+          <div className={styles.endActions}>
+            {hasNext && <button className={styles.playBtn} onClick={() => playLevel(index + 1)}>NIVEAU SUIVANT</button>}
+            <button className={hasNext ? styles.menuBtn : styles.playBtn} onClick={replay}>{hasNext ? 'Rejouer' : 'REJOUER'}</button>
+            {mode === 'level' && <button className={styles.menuBtn} onClick={() => setScreen({ name: 'map' })}>Carte des niveaux</button>}
+            <button className={styles.menuBtn} onClick={() => setScreen({ name: 'menu' })}>Menu</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <GameShell
-      title="Cache-cache"
-      emoji="🌿"
-      stats={<><span>⭐ {round}</span><span>{'❤️'.repeat(lives)}{'🖤'.repeat(LIVES - lives)}</span></>}
-    >
-      {phase === 'ready' ? (
-        <div className={styles.intro}>
-          <p>{profil.nom} se cache sous un buisson, puis les buissons se <strong>mélangent</strong>. Suis-le des yeux et retrouve-la !</p>
-          <p className={styles.best}>Meilleur score : {best}</p>
-          <button className={styles.startBtn} onClick={start}>Jouer</button>
+    <div className={styles.page}>
+      {backButton('Retour', () => navigate('/jeu'))}
+      <div className={styles.menuScreen}>
+        <h1 className={styles.menuTitle}>Cache-cache</h1>
+        <p className={styles.menuSubtitle}>{profil.nom} se cache au jardin…</p>
+        <div className={styles.hero}>
+          <Scenery world="matin" view="0 36 300 170" />
+          <span className={`${styles.heroBush} ${styles.heroLeft}`}><Hideout kind="pumpkin" /></span>
+          <span className={styles.heroEars}><Ears /></span>
+          <span className={`${styles.heroBush} ${styles.heroMiddle}`}><Hideout kind="bush" /></span>
+          <span className={`${styles.heroBush} ${styles.heroRight}`}><Hideout kind="pot" /></span>
         </div>
-      ) : (
-        <>
-          <p className={styles.status}>
-            {phase === 'run' && (lifted.length > 0 ? `Regarde bien où se cache ${profil.nom}…` : 'Suis le bon buisson !')}
-            {phase === 'guess' && 'Où est-elle ? Touche un buisson.'}
-            {phase === 'result' && (found ? 'Trouvée ! 🎉' : 'Pas ici… 😿')}
-            {phase === 'over' && 'Perdu !'}
-          </p>
-
-          <div className={styles.stage}>
-            {Array.from({ length: CUPS }, (_, cup) => {
-              const isLifted = lifted.includes(cup)
-              return (
-                <button
-                  key={cup}
-                  className={styles.cup}
-                  style={{ left: `${slots[cup] * (100 / CUPS)}%`, transitionDuration: `${swapDuration(round)}ms` }}
-                  onClick={() => guess(cup)}
-                  disabled={phase !== 'guess'}
-                  aria-label={`Buisson ${slots[cup] + 1}`}
-                >
-                  {cup === target && (
-                    <img src={avatar} alt="" className={`${styles.face} ${isLifted ? styles.faceVisible : ''}`} draggable={false} />
-                  )}
-                  <span className={`${styles.bush} ${isLifted ? styles.bushLifted : ''}`}>🌿</span>
-                </button>
-              )
-            })}
-          </div>
-
-          {phase === 'result' && (
-            <button className={styles.nextBtn} onClick={() => startRound(round)}>
-              {found ? 'Manche suivante' : 'Réessayer'}
-            </button>
-          )}
-
-          {phase === 'over' && (
-            <GameResult
-              title="Plus de vies !"
-              isRecord={isRecord}
-              lines={[`${round} manche${round > 1 ? 's' : ''} réussie${round > 1 ? 's' : ''}`, `Meilleur score : ${Math.max(best, round)}`]}
-              onReplay={start}
-            />
-          )}
-        </>
-      )}
-    </GameShell>
+        <button className={styles.modeBtn} onClick={() => setScreen({ name: 'map' })}>
+          <i>🌿</i><span><b>Les niveaux</b><small>Suis la cachette qui se mélange</small></span><em>⭐ {totalStars}/{LEVELS.length * ROUNDS}</em>
+        </button>
+        <button className={styles.modeBtn} onClick={() => setScreen({ name: 'seek', run: Date.now() })}>
+          <i>🐾</i><span><b>Dans le jardin</b><small>Cherche avec les indices</small></span><em>{garden.best > 0 ? `⭐ ${garden.best}/${SEEK_ROUNDS * 3}` : 'Nouveau'}</em>
+        </button>
+        <button className={styles.modeBtn} onClick={() => setScreen({ name: 'endless', run: Date.now() })}>
+          <i>🔥</i><span><b>Défi sans fin</b><small>3 vies, de plus en plus corsé</small></span><em>{endless.best > 0 ? `🏆 ${endless.best}` : '—'}</em>
+        </button>
+      </div>
+    </div>
   )
 }
