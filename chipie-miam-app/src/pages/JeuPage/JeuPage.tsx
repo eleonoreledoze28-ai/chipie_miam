@@ -1,396 +1,400 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { VEGETAUX } from '../../data/vegetaux'
-import { assetUrl } from '../../utils/assetUrl'
-import styles from './JeuPage.module.css'
+import VegetalImage from '../../components/VegetalImage/VegetalImage'
+import { playSfx, type Sfx } from '../../services/sfx'
+import { haptic, type HapticKind } from '../../services/haptics'
+import { confetti } from '../../services/confetti'
+import Strip, { type Reaction } from '../MemoryPage/Strip'
+import CountUp from '../MemoryPage/CountUp'
+import { floatText, spark } from '../MemoryPage/fx'
+import { useDevinette, type GameEvent, type Outcome } from './useDevinette'
+import {
+  BLITZ_SECONDS, LEVELS, LEVEL_IDS, MAX_LIVES, MODES, POOL_LIST, POOL_SIZE, POWER_INFO, QUESTIONS_PER_GAME,
+  QUESTION_SECONDS, dayKey, endless, isMuted, loadDaily, loadGames, loadKnown, loadPowers, loadRecords,
+  multiplier, recordKey, revealProgress, setMuted, timed, type Level, type Mode, type PowerId,
+} from './devinette'
+import css from './JeuPage.module.css'
 
-const MAX_QUESTIONS = 10
+const CHEER = ['Bravo !', 'Bien vu !', 'Quel œil !', 'Super !', 'Exact !']
+const OOPS = ['Oups…', 'Pas tout à fait…', 'Presque !', 'Retiens-le !']
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 
-type Difficulty = 'easy' | 'normal' | 'hard'
+const BackIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" width="18" height="18"><path d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
+)
 
-const DIFFICULTY_CONFIG = {
-  easy: { choices: 2, label: 'Facile', emoji: '🌱', desc: '2 choix, catégories différentes', sameCategory: false },
-  normal: { choices: 4, label: 'Normal', emoji: '🌿', desc: '4 choix, image zoomée', sameCategory: false },
-  hard: { choices: 6, label: 'Difficile', emoji: '🔥', desc: '6 choix, même catégorie, image floue', sameCategory: true },
-}
-
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr]
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
-}
-
-function generateRound(difficulty: Difficulty) {
-  const pool = VEGETAUX.filter(v => v.image && !v.image.includes('placeholder'))
-  const config = DIFFICULTY_CONFIG[difficulty]
-
-  const shuffled = shuffle(pool)
-  const correct = shuffled[0]
-
-  let wrongPool: typeof pool
-  if (config.sameCategory) {
-    // Hard: same category only
-    wrongPool = pool.filter(v => v.categorie === correct.categorie && v.id !== correct.id)
-    if (wrongPool.length < config.choices - 1) {
-      wrongPool = pool.filter(v => v.id !== correct.id)
-    }
-  } else if (difficulty === 'easy') {
-    // Easy: different categories to make it obvious
-    wrongPool = pool.filter(v => v.categorie !== correct.categorie)
-    if (wrongPool.length < config.choices - 1) {
-      wrongPool = pool.filter(v => v.id !== correct.id)
-    }
-  } else {
-    wrongPool = pool.filter(v => v.id !== correct.id)
-  }
-
-  const wrongOptions = shuffle(wrongPool).slice(0, config.choices - 1)
-  const options = shuffle([correct, ...wrongOptions])
-  return { correct, options }
-}
-
-export default function JeuPage() {
-  const navigate = useNavigate()
-  const [difficulty, setDifficulty] = useState<Difficulty | null>(null)
-  const [round, setRound] = useState<ReturnType<typeof generateRound> | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
-  const [score, setScore] = useState(0)
-  const [total, setTotal] = useState(0)
-  const [streak, setStreak] = useState(0)
-  const [bestStreak, setBestStreak] = useState(0)
-  const [showResult, setShowResult] = useState(false)
-  const [gameOver, setGameOver] = useState(false)
-
-  const isCorrect = round ? selected === round.correct.id : false
-  const accuracy = total > 0 ? Math.round((score / total) * 100) : 0
-
-  // Progressive blur for hard mode (slower: 800ms per step)
-  const [blur, setBlur] = useState(difficulty === 'hard' ? 25 : 0)
-  const blurInterval = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (difficulty !== 'hard' || showResult || !round) {
-      if (blurInterval.current) clearInterval(blurInterval.current)
-      return
-    }
-    setBlur(25)
-    blurInterval.current = window.setInterval(() => {
-      setBlur(prev => {
-        if (prev <= 0) {
-          if (blurInterval.current) clearInterval(blurInterval.current)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 600)
-    return () => { if (blurInterval.current) clearInterval(blurInterval.current) }
-  }, [difficulty, round, showResult])
-
-  // Progressive zoom-out for normal mode
-  const [zoom, setZoom] = useState(difficulty === 'normal' ? 3.5 : 1)
-  const zoomInterval = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (difficulty !== 'normal' || showResult || !round) {
-      if (zoomInterval.current) clearInterval(zoomInterval.current)
-      return
-    }
-    setZoom(3.5)
-    zoomInterval.current = window.setInterval(() => {
-      setZoom(prev => {
-        if (prev <= 1) {
-          if (zoomInterval.current) clearInterval(zoomInterval.current)
-          return 1
-        }
-        return prev - 0.1
-      })
-    }, 500)
-    return () => { if (zoomInterval.current) clearInterval(zoomInterval.current) }
-  }, [difficulty, round, showResult])
-
-  // Timer per question
-  const TIMER_SECONDS = 20
-  const [timer, setTimer] = useState(TIMER_SECONDS)
-  const timerInterval = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (showResult || gameOver || !round || !difficulty) {
-      if (timerInterval.current) clearInterval(timerInterval.current)
-      return
-    }
-    setTimer(TIMER_SECONDS)
-    timerInterval.current = window.setInterval(() => {
-      setTimer(prev => {
-        if (prev <= 1) {
-          if (timerInterval.current) clearInterval(timerInterval.current)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => { if (timerInterval.current) clearInterval(timerInterval.current) }
-  }, [round, showResult, gameOver, difficulty])
-
-  // Auto-fail when timer runs out
-  useEffect(() => {
-    if (timer === 0 && !showResult && !gameOver && round) {
-      setShowResult(true)
-      setBlur(0)
-      setZoom(1)
-      if (blurInterval.current) clearInterval(blurInterval.current)
-      if (zoomInterval.current) clearInterval(zoomInterval.current)
-      setTotal(t => t + 1)
-      setStreak(0)
-    }
-  }, [timer, showResult, gameOver, round])
-
-  const startGame = useCallback((diff: Difficulty) => {
-    setDifficulty(diff)
-    setRound(generateRound(diff))
-    setSelected(null)
-    setShowResult(false)
-    setScore(0)
-    setTotal(0)
-    setStreak(0)
-    setBestStreak(0)
-    setGameOver(false)
-  }, [])
-
-  const handleSelect = useCallback((id: string) => {
-    if (showResult || gameOver || !round) return
-    setSelected(id)
-    setShowResult(true)
-    setBlur(0)
-    setZoom(1)
-    if (blurInterval.current) clearInterval(blurInterval.current)
-    if (zoomInterval.current) clearInterval(zoomInterval.current)
-    setTotal(t => t + 1)
-    if (id === round.correct.id) {
-      setScore(s => s + 1)
-      setStreak(s => {
-        const next = s + 1
-        setBestStreak(b => Math.max(b, next))
-        return next
-      })
-    } else {
-      setStreak(0)
-    }
-  }, [showResult, gameOver, round])
-
-  const handleNext = useCallback(() => {
-    if (total >= MAX_QUESTIONS) {
-      setGameOver(true)
-      return
-    }
-    setRound(generateRound(difficulty!))
-    setSelected(null)
-    setShowResult(false)
-  }, [total, difficulty])
-
-  const handleRestart = useCallback(() => {
-    setRound(generateRound(difficulty!))
-    setSelected(null)
-    setShowResult(false)
-    setScore(0)
-    setTotal(0)
-    setStreak(0)
-    setBestStreak(0)
-    setGameOver(false)
-  }, [difficulty])
-
-  // ========== Level select screen ==========
-  if (!difficulty || !round) {
-    return (
-      <div className={styles.page}>
-        <button className={styles.back} onClick={() => navigate('/jeu')}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" width="20" height="20">
-            <path d="M15.75 19.5 8.25 12l7.5-7.5" />
-          </svg>
-          <span>Retour</span>
-        </button>
-
-        <div className={styles.levelScreen}>
-          <span className={styles.levelEmoji}>🎮</span>
-          <h1 className={styles.levelTitle}>Devinette Photo</h1>
-          <p className={styles.levelSubtitle}>Choisissez votre niveau</p>
-
-          <div className={styles.levelList}>
-            {(['easy', 'normal', 'hard'] as const).map(diff => {
-              const cfg = DIFFICULTY_CONFIG[diff]
-              return (
-                <button key={diff} className={styles.levelCard} onClick={() => startGame(diff)}>
-                  <span className={styles.levelCardEmoji}>{cfg.emoji}</span>
-                  <div className={styles.levelCardInfo}>
-                    <span className={styles.levelCardName}>{cfg.label}</span>
-                    <span className={styles.levelCardDesc}>{cfg.desc}</span>
-                  </div>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" width="18" height="18" className={styles.levelArrow}>
-                    <path d="m8.25 4.5 7.5 7.5-7.5 7.5" />
-                  </svg>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  // ========== End screen ==========
-  if (gameOver) {
-    const config = DIFFICULTY_CONFIG[difficulty]
-    const emoji = accuracy === 100 ? '🌟' : accuracy >= 80 ? '🏆' : accuracy >= 60 ? '🎉' : accuracy >= 40 ? '👍' : '💪'
-    const title = accuracy === 100 ? 'Parfait !' : accuracy >= 80 ? 'Impressionnant !' : accuracy >= 60 ? 'Bien joué !' : accuracy >= 40 ? 'Pas mal !' : 'Bel effort !'
-    const message = accuracy === 100
-      ? '🐰 Chipie est fière de toi ! Tu connais tous les végétaux par cœur !'
-      : accuracy >= 80
-        ? '🐰 Chipie te félicite ! Tu es un vrai expert en alimentation lapin !'
-        : accuracy >= 60
-          ? '🐰 Chipie est contente ! Continue comme ça, tu progresses vite !'
-          : accuracy >= 40
-            ? '🐰 Chipie t\'encourage ! Explore le guide pour découvrir plus de végétaux.'
-            : '🐰 Chipie croit en toi ! Chaque partie te rend plus fort. Réessaie !'
-
-    return (
-      <div className={styles.page}>
-        <button className={styles.back} onClick={() => navigate('/jeu')}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" width="20" height="20">
-            <path d="M15.75 19.5 8.25 12l7.5-7.5" />
-          </svg>
-          <span>Retour</span>
-        </button>
-
-        <div className={styles.endScreen}>
-          <span className={styles.endEmoji}>{emoji}</span>
-          <h1 className={styles.endTitle}>{title}</h1>
-          <span className={styles.endDifficulty}>{config.emoji} {config.label}</span>
-
-          <div className={styles.endStats}>
-            <div className={styles.endStat}>
-              <span className={styles.endStatNum}>{score}/{MAX_QUESTIONS}</span>
-              <span className={styles.endStatLabel}>Bonnes réponses</span>
-            </div>
-            <div className={styles.endDivider} />
-            <div className={styles.endStat}>
-              <span className={styles.endStatNum}>{accuracy}%</span>
-              <span className={styles.endStatLabel}>Précision</span>
-            </div>
-            <div className={styles.endDivider} />
-            <div className={styles.endStat}>
-              <span className={styles.endStatNum}>{bestStreak}🔥</span>
-              <span className={styles.endStatLabel}>Meilleure série</span>
-            </div>
-          </div>
-
-          <p className={styles.endMessage}>{message}</p>
-
-          <button className={styles.restartBtn} onClick={handleRestart}>
-            🔄 Rejouer ({config.label})
-          </button>
-          <button className={styles.restartBtn} onClick={() => { setDifficulty(null); setGameOver(false) }}>
-            🎚️ Changer de niveau
-          </button>
-          <button className={styles.backBtn} onClick={() => navigate('/jeu')}>
-            Retour au guide
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  // ========== Game screen ==========
-  const config = DIFFICULTY_CONFIG[difficulty]
+// ===== Menu =====
+function Menu({ onStart, onBack, onAlbum, reaction }: {
+  onStart: (mode: Mode, level: Level, daily: boolean) => void; onBack: () => void; onAlbum: () => void; reaction: Reaction
+}) {
+  const [mode, setMode] = useState<Mode>('classic')
+  const [records] = useState(loadRecords)
+  const [daily] = useState(loadDaily)
+  const [known] = useState(() => loadKnown().size)
+  const [games] = useState(loadGames)
+  const [powers] = useState(loadPowers)
+  const playedToday = daily?.date === dayKey()
+  const cur = MODES.find(m => m.id === mode)!
 
   return (
-    <div className={styles.page}>
-      <button className={styles.back} onClick={() => navigate('/jeu')}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" width="20" height="20">
-          <path d="M15.75 19.5 8.25 12l7.5-7.5" />
-        </svg>
-        <span>Retour</span>
+    <div className={css.page}>
+      <div className={css.topBar}>
+        <button className={css.iconBtn} onClick={onBack} aria-label="Retour"><BackIcon /></button>
+        <h1 className={css.screenTitle}>📸 Devinette Photo</h1>
+        <span style={{ width: 36 }} />
+      </div>
+      <Strip reaction={reaction} />
+
+      <button className={css.dailyCard} disabled={playedToday} onClick={() => onStart('classic', 'normal', true)}>
+        <span className={css.dailyEmoji}>📅</span>
+        <span className={css.dailyInfo}>
+          <b>Défi du jour</b>
+          <small>{playedToday
+            ? daily!.score > 0 ? `Fait ! ${daily!.score} pts ${'⭐'.repeat(daily!.stars)} — reviens demain` : 'Pas de points aujourd’hui… reviens demain'
+            : `10 questions identiques pour tous, un seul essai${daily && daily.streak > 0 ? ` · série de ${daily.streak} 🔥` : ''}`}</small>
+        </span>
+        {!playedToday && <span className={css.go}>Jouer</span>}
       </button>
 
-      <h1 className={styles.title}>🎮 Devinette Photo</h1>
-      <p className={styles.subtitle}>Question {total + 1}/{MAX_QUESTIONS} — {config.emoji} {config.label}</p>
-
-      {/* Score bar */}
-      <div className={styles.scoreBar}>
-        <div className={styles.scoreStat}>
-          <span className={styles.scoreNum}>{score}/{total}</span>
-          <span className={styles.scoreLabel}>Score</span>
-        </div>
-        <div className={styles.scoreDivider} />
-        <div className={styles.scoreStat}>
-          <span className={styles.scoreNum}>{accuracy}%</span>
-          <span className={styles.scoreLabel}>Précision</span>
-        </div>
-        <div className={styles.scoreDivider} />
-        <div className={styles.scoreStat}>
-          <span className={styles.scoreNum}>{streak}🔥</span>
-          <span className={styles.scoreLabel}>Série</span>
-        </div>
+      <h2 className={css.sectionTitle}>Mode de jeu</h2>
+      <div className={css.modeGrid}>
+        {MODES.map(m => (
+          <button key={m.id} className={`${css.modeBtn} ${mode === m.id ? css.modeOn : ''}`} onClick={() => { setMode(m.id); haptic('soft') }}>
+            <span className={css.modeEmoji}>{m.emoji}</span>
+            <span className={css.modeName}>{m.label}</span>
+          </button>
+        ))}
       </div>
+      <p className={css.modeDesc}>{cur.emoji} {cur.desc}</p>
 
-      {/* Progress + Timer */}
-      <div className={styles.progressRow}>
-        <div className={styles.progressBar}>
-          <div className={styles.progressFill} style={{ width: `${(total / MAX_QUESTIONS) * 100}%` }} />
-        </div>
-        <div className={`${styles.timer} ${timer <= 5 ? styles.timerUrgent : ''}`}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 6v6l4 2" />
-          </svg>
-          {timer}s
-        </div>
-      </div>
-
-      {/* Photo */}
-      <div className={styles.photoCard}>
-        <img
-          src={assetUrl(round.correct.image)}
-          alt="Devinez !"
-          className={styles.photo}
-          style={{
-            ...(difficulty === 'hard' ? { filter: `blur(${blur}px)` } : {}),
-            ...(difficulty === 'normal' ? { transform: `scale(${zoom})` } : {}),
-            transition: 'filter 0.3s ease, transform 0.5s ease',
-          }}
-        />
-      </div>
-
-      {/* Options */}
-      <div className={round.options.length <= 4 ? styles.options : styles.options3col}>
-        {round.options.map(v => {
-          let optClass = styles.option
-          if (showResult) {
-            if (v.id === round.correct.id) optClass += ` ${styles.optionCorrect}`
-            else if (v.id === selected) optClass += ` ${styles.optionWrong}`
-            else optClass += ` ${styles.optionFaded}`
-          }
+      <h2 className={css.sectionTitle}>Niveau</h2>
+      <div className={css.levelList}>
+        {LEVEL_IDS.map(l => {
+          const cfg = LEVELS[l]
+          const rec = records[recordKey(mode, l)]
           return (
-            <button key={v.id} className={optClass} onClick={() => handleSelect(v.id)}>
-              {v.nom}
+            <button key={l} className={css.levelBtn} onClick={() => onStart(mode, l, false)}>
+              <span className={css.levelEmoji}>{cfg.emoji}</span>
+              <span className={css.levelInfo}><b>{cfg.label}</b><small>{cfg.desc}</small></span>
+              <span className={css.levelRec}>
+                {rec ? <><b>🏆 {rec.score}</b><small>{'⭐'.repeat(rec.stars)} · {rec.correct} ✔</small></> : <small>Pas encore joué</small>}
+              </span>
             </button>
           )
         })}
       </div>
 
-      {/* Result feedback */}
-      {showResult && (
-        <div className={styles.feedback}>
-          <div className={`${styles.feedbackBanner} ${isCorrect ? styles.feedbackCorrect : styles.feedbackWrong}`}>
-            {isCorrect ? '✅ Bravo !' : selected === null ? `⏰ Temps écoulé ! C'était ${round.correct.nom}` : `❌ C'était ${round.correct.nom}`}
+      <div className={css.statsRow}>
+        <button className={`${css.statChip} ${css.chipBtn}`} onClick={onAlbum}>📖 Album : {known}/{POOL_SIZE}</button>
+        <span className={css.statChip}>🎮 {games} parties</span>
+      </div>
+      <div className={css.statsRow}>
+        {(Object.keys(POWER_INFO) as PowerId[]).map(p => (
+          <span key={p} className={css.statChip}>{POWER_INFO[p].emoji} {POWER_INFO[p].label} ×{powers[p]}</span>
+        ))}
+      </div>
+      <p className={css.tip}>Les parties à 2 ou 3 étoiles te font gagner des pouvoirs.</p>
+    </div>
+  )
+}
+
+// ===== Album =====
+function Album({ onClose }: { onClose: () => void }) {
+  const [known] = useState(loadKnown)
+  return (
+    <div className={css.page}>
+      <div className={css.topBar}>
+        <button className={css.iconBtn} onClick={onClose} aria-label="Retour"><BackIcon /></button>
+        <h1 className={css.screenTitle}>📖 Album · {known.size}/{POOL_SIZE}</h1>
+        <span style={{ width: 36 }} />
+      </div>
+      <p className={css.tip}>Reconnais un aliment dans une question « Quel est cet aliment ? » pour l’ajouter à l’album.</p>
+      <div className={css.albumGrid}>
+        {POOL_LIST.map(v => known.has(v.id)
+          ? <div key={v.id} className={css.albumCell} title={v.nom}><VegetalImage vegetal={v} className={css.albumImg} loading="lazy" /><span>{v.nom}</span></div>
+          : <div key={v.id} className={`${css.albumCell} ${css.albumLocked}`}>?</div>)}
+      </div>
+    </div>
+  )
+}
+
+// ===== Fin =====
+function End({ out, modeLabel, levelLabel, reaction, onAgain, onMenu, onBack }: {
+  out: Outcome; modeLabel: string; levelLabel: string; reaction: Reaction; onAgain: () => void; onMenu: () => void; onBack: () => void
+}) {
+  const title = out.stars === 3 ? 'Œil de lynx !' : out.stars === 2 ? 'Bravo !' : out.stars === 1 ? 'Pas mal !' : 'Bel effort !'
+  const rewardList = (Object.keys(out.reward) as PowerId[]).filter(p => (out.reward[p] ?? 0) > 0)
+  const msg = out.stars === 3 ? 'Chipie est impressionnée !' : out.stars === 2 ? 'Chipie est fière de toi !' : 'Explore le guide et réessaie, Chipie croit en toi !'
+  return (
+    <div className={css.page}>
+      <div className={css.topBar}>
+        <button className={css.iconBtn} onClick={onBack} aria-label="Retour"><BackIcon /></button>
+        <h1 className={css.screenTitle}>{modeLabel} · {levelLabel}</h1>
+        <span style={{ width: 36 }} />
+      </div>
+      <Strip reaction={reaction} tall />
+      <div className={css.endCard}>
+        <div className={css.endStars} aria-label={`${out.stars} étoiles sur 3`}>
+          {[1, 2, 3].map(i => <span key={i} className={`${css.endStar} ${i <= out.stars ? css.endStarOn : ''}`} style={{ animationDelay: `${0.25 + i * 0.3}s` }}>★</span>)}
+        </div>
+        <h2 className={css.endTitle}>{title}</h2>
+        {out.isRecord && <div className={css.recordBanner}>🏆 Nouveau record !</div>}
+        <div className={css.endScore}><CountUp to={out.score} /> <small>pts</small></div>
+        <div className={css.lines}>
+          <div><span>Bonnes réponses</span><b>{out.correct}/{out.answered}</b></div>
+          <div><span>Meilleure série</span><b>{out.bestStreak} 🔥</b></div>
+          {out.penalty > 0 && <div><span>Pouvoirs utilisés</span><b>−{out.penalty}</b></div>}
+        </div>
+        {(rewardList.length > 0 || out.newKnown > 0 || (out.daily && out.streak > 1)) && (
+          <div className={css.rewards}>
+            {rewardList.map(p => <span key={p} className={css.reward}>{POWER_INFO[p].emoji} +{out.reward[p]} {POWER_INFO[p].label}</span>)}
+            {out.newKnown > 0 && <span className={css.reward}>📖 {out.newKnown} nouvel{out.newKnown > 1 ? 's' : ''} aliment{out.newKnown > 1 ? 's' : ''} dans l’album</span>}
+            {out.daily && out.streak > 1 && <span className={css.reward}>🔥 Série de {out.streak} jours</span>}
           </div>
-          <p className={styles.feedbackLatin}>{round.correct.nomLatin}</p>
-          <button className={styles.nextBtn} onClick={handleNext}>
-            {total >= MAX_QUESTIONS ? 'Voir les résultats →' : 'Question suivante →'}
-          </button>
+        )}
+        <p className={css.endMsg}>🐰 {msg}</p>
+        {!out.daily && <button className={css.primary} onClick={onAgain}>🔄 Rejouer</button>}
+        <button className={css.secondary} onClick={onMenu}>🎚️ Changer de mode</button>
+        <button className={css.link} onClick={onBack}>Retour aux jeux</button>
+      </div>
+    </div>
+  )
+}
+
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
+// ===== Page =====
+export default function JeuPage() {
+  const navigate = useNavigate()
+  const [muted, setMutedState] = useState(isMuted)
+  const mutedRef = useRef(muted)
+  useEffect(() => { mutedRef.current = muted; setMuted(muted) }, [muted])
+  const [reaction, setReaction] = useState<Reaction>({ pose: 'sit', mood: 'content', text: null, key: 0 })
+  const [lastEnd, setLastEnd] = useState<Reaction | null>(null)
+  const [album, setAlbum] = useState(false)
+  const reactTimer = useRef(0)
+  const fxRef = useRef<HTMLDivElement>(null)
+  const photoRef = useRef<HTMLDivElement>(null)
+  const feedbackRef = useRef<HTMLDivElement>(null)
+
+  const sfx = useCallback((k: Sfx, h?: HapticKind) => {
+    if (mutedRef.current) return
+    playSfx(k)
+    if (h) haptic(h)
+  }, [])
+
+  const cheer = useCallback((pose: Reaction['pose'], mood: Reaction['mood'], text: string | null, ms = 1500) => {
+    window.clearTimeout(reactTimer.current)
+    setReaction(r => ({ pose, mood, text, key: r.key + 1 }))
+    reactTimer.current = window.setTimeout(() => setReaction(r => ({ pose: 'sit', mood: 'content', text: null, key: r.key + 1 })), ms)
+  }, [])
+  useEffect(() => () => window.clearTimeout(reactTimer.current), [])
+
+  const onEvent = useCallback((e: GameEvent) => {
+    const layer = fxRef.current
+    if (e.type === 'power') { sfx('collect', 'tap'); cheer('sniff', 'excited', e.power === 'time' ? 'Plus de temps !' : 'Regarde bien !', 1500); return }
+    if (e.type === 'answer') {
+      const r = photoRef.current?.getBoundingClientRect()
+      const cx = r ? r.left + r.width / 2 : window.innerWidth / 2
+      const cy = r ? r.top + r.height / 2 : 300
+      if (e.correct) {
+        sfx(e.streak >= 3 ? 'collect' : 'chime', e.streak >= 3 ? 'success' : 'tap')
+        if (layer) {
+          floatText(layer, `+${e.gain}${e.mult > 1 ? ` ×${e.mult}` : ''}`, cx, cy, e.streak >= 3 ? '#ffd23f' : '#fff6c9')
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2
+            spark(layer, i % 2 ? '✨' : '⭐', cx, cy, Math.cos(a) * 70, Math.sin(a) * 70, 14 + Math.random() * 8)
+          }
+        }
+        if (e.streak >= 3) cheer('binky', 'excited', `Série de ${e.streak} !`, 1400)
+        else cheer('hop', 'happy', pick(CHEER), 1300)
+      } else {
+        sfx(e.timeout || e.lifeLost ? 'hit' : 'error', 'error')
+        cheer('meh', 'sad', e.timeout ? 'Trop tard !' : pick(OOPS), 1400)
+      }
+      return
+    }
+    if (e.type === 'end') {
+      const o = e.outcome
+      if (o.stars >= 2) {
+        confetti(o.stars === 3 ? 90 : 55)
+        sfx('chime', 'win')
+        window.setTimeout(() => sfx('collect'), 220)
+        window.setTimeout(() => sfx('chime'), 460)
+        setLastEnd({ pose: 'binky', mood: 'excited', text: o.stars === 3 ? 'Parfait !' : 'Bravo !', key: Date.now() })
+      } else {
+        sfx('hit', o.stars ? 'tap' : 'error')
+        setLastEnd({ pose: o.stars ? 'hop' : 'meh', mood: o.stars ? 'happy' : 'sad', text: 'On réessaie ?', key: Date.now() })
+      }
+    }
+  }, [cheer, sfx])
+
+  const game = useDevinette(onEvent)
+  const { cfg, q, phase, outcome } = game
+
+  const start = useCallback((mode: Mode, level: Level, daily: boolean) => {
+    setLastEnd(null)
+    game.start(mode, level, daily)
+    cheer('sniff', 'happy', daily ? 'Le défi du jour !' : 'C’est parti !', 1400)
+  }, [game, cheer])
+  const toMenu = useCallback(() => { game.quit(); setLastEnd(null) }, [game])
+  const back = useCallback(() => { game.quit(); navigate('/jeu') }, [game, navigate])
+
+  // Le détail de la réponse apparaît sous les choix
+  useEffect(() => {
+    if (phase === 'feedback') feedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [phase])
+
+  if (album) return <Album onClose={() => setAlbum(false)} />
+  if (!cfg || !q) return <Menu onStart={start} onBack={() => navigate('/jeu')} onAlbum={() => setAlbum(true)} reaction={reaction} />
+
+  const levelId: Level = cfg.daily ? 'normal' : cfg.level
+  const lvl = LEVELS[levelId]
+  const modeInfo = cfg.daily ? { label: 'Défi du jour', emoji: '📅' } : MODES.find(m => m.id === cfg.mode)!
+
+  if (outcome) {
+    return (
+      <>
+        <End out={outcome} modeLabel={modeInfo.label} levelLabel={cfg.daily ? '10 questions' : lvl.label} reaction={lastEnd ?? reaction}
+          onAgain={() => start(cfg.mode, cfg.level, false)} onMenu={toMenu} onBack={back} />
+        <div className={css.fx} ref={fxRef} aria-hidden="true" />
+      </>
+    )
+  }
+
+  // ----- Partie
+  const isTimed = timed(cfg.mode)
+  const isBlitz = cfg.mode === 'blitz'
+  const answeredNow = phase === 'feedback'
+  const p = answeredNow || game.hinted ? 1 : revealProgress(game.tq, levelId)
+  const qLeft = Math.max(0, QUESTION_SECONDS + game.extra - game.tq / 1000)
+  const barPct = isBlitz ? Math.min(100, (game.clock / (BLITZ_SECONDS * 1000)) * 100) : isTimed ? (qLeft / (QUESTION_SECONDS + game.extra)) * 100 : 100
+  const urgent = isBlitz ? game.clock <= 10000 : isTimed && qLeft <= 5
+  const timeText = isBlitz ? fmt(Math.ceil(game.clock / 1000)) : isTimed ? `${Math.ceil(qLeft)}s` : '∞'
+  const revealStyle = { filter: `blur(${(lvl.blur * (1 - p)).toFixed(1)}px)`, transform: `scale(${(1 + (lvl.zoom - 1) * (1 - p)).toFixed(3)})` }
+  const mult = multiplier(game.streak)
+  const gridClass = q.options.length === 3 && q.type === 'allowed' ? css.optsCol : css.opts
+  const canPlay = phase === 'question' && !game.paused
+
+  return (
+    <div className={css.page}>
+      <div className={css.topBar}>
+        <button className={css.iconBtn} onClick={back} aria-label="Quitter"><BackIcon /></button>
+        <h1 className={css.screenTitle}>{modeInfo.emoji} {modeInfo.label} · {cfg.daily ? 'Défi' : lvl.label}</h1>
+        <div className={css.topBtns}>
+          <button className={css.iconBtn} onClick={() => setMutedState(m => !m)} aria-label={muted ? 'Activer le son' : 'Couper le son'}>{muted ? '🔇' : '🔊'}</button>
+          <button className={css.iconBtn} onClick={game.pause} aria-label="Pause">⏸</button>
+        </div>
+      </div>
+
+      <Strip reaction={reaction} combo={game.streak} />
+
+      <div className={css.hud}>
+        <div className={css.hudCell}><b>{game.score}</b><small>Score</small></div>
+        <div className={css.hudCell}>
+          <b>{endless(cfg.mode) ? `${game.correct} ✔` : `${Math.min(game.answered + (answeredNow ? 0 : 1), QUESTIONS_PER_GAME)}/${QUESTIONS_PER_GAME}`}</b>
+          <small>{endless(cfg.mode) ? 'Trouvés' : 'Question'}</small>
+        </div>
+        <div className={css.hudCell}><b>{game.streak}🔥{mult > 1 ? <i className={css.mult}> ×{mult}</i> : null}</b><small>Série</small></div>
+        <div className={`${css.hudCell} ${urgent ? css.hudDanger : ''}`}><b>{timeText}</b><small>{isBlitz ? 'Reste' : 'Temps'}</small></div>
+        {cfg.mode === 'survie' && (
+          <div className={css.hudCell}>
+            <b className={css.hearts}>{Array.from({ length: MAX_LIVES }, (_, i) => <span key={i} className={i < game.lives ? '' : css.heartOff}>❤️</span>)}</b>
+            <small>Vies</small>
+          </div>
+        )}
+      </div>
+
+      {(isTimed || isBlitz) && <div className={`${css.timeBar} ${urgent ? css.timeUrgent : ''}`}><span style={{ width: `${barPct}%` }} /></div>}
+
+      <div className={css.table}>
+        {q.hasPhoto ? (
+          <figure className={css.polaroid} key={`${q.vegetal.id}-${game.answered}`} ref={photoRef}>
+            <span className={css.tape} />
+            <div className={css.photoWin}>
+              <div className={css.reveal} style={revealStyle}>
+                <VegetalImage vegetal={q.vegetal} className={css.photo} loading="eager" />
+              </div>
+              {game.hinted && q.hintLetter && !answeredNow && <span className={css.hintLetter}>Commence par « {q.hintLetter} »</span>}
+            </div>
+            <figcaption>{q.prompt}</figcaption>
+          </figure>
+        ) : (
+          <div key={`${q.vegetal.id}-${game.answered}`} ref={photoRef} className={css.intruder}>
+            <p className={css.intruderPrompt}>{q.prompt}</p>
+            <div className={css.intruderGrid}>
+              {q.options.map((o, i) => {
+                const isRight = o.id === q.correctId
+                const cls = [css.intruderBtn, answeredNow ? (isRight ? css.optionCorrect : o.id === game.selected ? css.optionWrong : css.optionFaded) : ''].filter(Boolean).join(' ')
+                return (
+                  <button key={o.id} className={cls} style={{ ['--r' as string]: `${(i % 2 ? 1 : -1) * (1 + (i % 3) * 0.6)}deg` }}
+                    disabled={!canPlay} onClick={() => game.answer(o.id)} aria-label={answeredNow ? o.label : `Photo ${i + 1}`}>
+                    <VegetalImage vegetal={o.vegetal!} className={css.photo} loading="eager" />
+                    {answeredNow && <span className={css.intruderName}>{o.label}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {q.type !== 'intruder' && (
+        <div className={gridClass}>
+          {q.options.map(o => {
+            const gone = game.removed.includes(o.id)
+            const cls = [css.option, answeredNow ? (o.id === q.correctId ? css.optionCorrect : o.id === game.selected ? css.optionWrong : css.optionFaded) : '', gone ? css.optionGone : ''].filter(Boolean).join(' ')
+            return (
+              <button key={o.id} className={cls} disabled={!canPlay || gone} onClick={() => game.answer(o.id)}>
+                {o.emoji && <span className={css.optEmoji}>{o.emoji}</span>}{o.label}
+              </button>
+            )
+          })}
         </div>
       )}
+
+      {phase === 'feedback' && !isBlitz && (
+        <div className={css.feedback} ref={feedbackRef}>
+          <div className={`${css.banner} ${game.selected === q.correctId ? css.bannerOk : css.bannerKo}`}>
+            {game.selected === q.correctId ? `✅ Bravo ! +${game.lastGain}` : game.timedOut ? '⏰ Temps écoulé !' : '❌ Raté !'}
+          </div>
+          <p className={css.explain}>{q.explain}</p>
+          <p className={css.latin}>{q.vegetal.nomLatin}</p>
+          <button className={css.primary} onClick={game.next}>{game.ending ? 'Voir les résultats →' : 'Question suivante →'}</button>
+        </div>
+      )}
+
+      {!cfg.daily ? (
+        <>
+          <div className={css.powers}>
+            {(Object.keys(POWER_INFO) as PowerId[]).map(pw => {
+              const noTime = pw === 'time' && !(isTimed || isBlitz)
+              const noFifty = pw === 'fifty' && (q.type === 'intruder' || game.removed.length > 0)
+              const noHint = pw === 'hint' && (game.hinted || q.type === 'intruder')
+              return (
+                <button key={pw} className={css.power} disabled={game.powers[pw] <= 0 || !canPlay || noTime || noFifty || noHint}
+                  onClick={() => game.activatePower(pw)} title={POWER_INFO[pw].desc}>
+                  <span className={css.powerEmoji}>{POWER_INFO[pw].emoji}</span>
+                  <span className={css.powerName}>{POWER_INFO[pw].label}</span>
+                  <span className={css.powerCount}>{game.powers[pw]}</span>
+                </button>
+              )
+            })}
+          </div>
+          <p className={css.tip}>Chaque pouvoir utilisé coûte 50 points.</p>
+        </>
+      ) : <p className={css.tip}>Défi du jour : pas de pouvoirs, un seul essai !</p>}
+
+      {game.paused && phase !== 'over' && (
+        <div className={css.overlay}>
+          <div className={css.pauseCard}>
+            <h2>⏸ Pause</h2>
+            <button className={css.primary} onClick={game.resume}>▶ Reprendre</button>
+            <button className={css.secondary} onClick={toMenu}>🎚️ Abandonner</button>
+          </div>
+        </div>
+      )}
+      <div className={css.fx} ref={fxRef} aria-hidden="true" />
     </div>
   )
 }

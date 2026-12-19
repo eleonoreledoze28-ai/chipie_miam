@@ -23,7 +23,7 @@ const ZONES = [
     games: [
       { id: 'tamagotchi', path: '/jeu/tamagotchi',  emoji: '🐰', title: 'Chipie Virtuelle',   desc: 'Un jardin vivant : câline, nourris et joue avec Chipie' },
       { id: 'memory',     path: '/jeu/memory',      emoji: '🧠', title: 'Memory',             desc: '5 modes, défi du jour, combos et pouvoirs' },
-      { id: 'devinette',  path: '/jeu/devinette',   emoji: '📸', title: 'Devinette Photo',    desc: 'Reconnaissez les végétaux' },
+      { id: 'devinette',  path: '/jeu/devinette',   emoji: '📸', title: 'Devinette Photo',    desc: '4 modes, défi du jour, album et pouvoirs' },
       { id: 'colorie',    path: '/jeu/colorie',     emoji: '🎨', title: 'Colorie Chipie',     desc: 'Colorie Chipie comme tu veux !' },
       { id: 'dessin',     path: '/jeu/dessin',      emoji: '✏️', title: 'Dessin guidé',        desc: 'Apprends à dessiner Chipie étape par étape !' },
       { id: 'taupiniere', path: '/jeu/taupiniere', emoji: '🕳️', title: 'Taupinière', desc: 'Caresse Chipie, mais ne la réveille pas !' },

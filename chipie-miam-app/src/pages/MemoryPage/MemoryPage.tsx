@@ -5,6 +5,8 @@ import VegetalImage from '../../components/VegetalImage/VegetalImage'
 import { playSfx, type Sfx } from '../../services/sfx'
 import { haptic, type HapticKind } from '../../services/haptics'
 import { confetti } from '../../services/confetti'
+import { spark, floatText } from './fx'
+import CountUp from './CountUp'
 import Strip, { type Reaction } from './Strip'
 import { useMemoryGame, type GameEvent, type Outcome } from './useMemoryGame'
 import {
@@ -20,33 +22,6 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '
 const catOf = (v: Vegetal) => CATEGORIES.find(c => c.id === v.categorie)
 
 // ===== Effets (en dehors de React : étincelles, textes, vol vers la collection) =====
-function spark(layer: HTMLElement, emoji: string, x: number, y: number, dx: number, dy: number, size = 16, ms = 900) {
-  const el = document.createElement('span')
-  el.textContent = emoji
-  el.style.cssText = `position:fixed;left:${x}px;top:${y}px;font-size:${size}px;pointer-events:none;will-change:transform,opacity`
-  layer.appendChild(el)
-  el.animate(
-    [
-      { transform: 'translate(-50%,-50%) scale(0.4)', opacity: 0 },
-      { transform: `translate(calc(-50% + ${dx * 0.5}px),calc(-50% + ${dy * 0.5}px)) scale(1.2)`, opacity: 1, offset: 0.35 },
-      { transform: `translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px)) scale(0.6)`, opacity: 0 },
-    ],
-    { duration: ms, easing: 'ease-out' },
-  ).onfinish = () => el.remove()
-}
-
-function floatText(layer: HTMLElement, text: string, x: number, y: number, color: string) {
-  const el = document.createElement('span')
-  el.textContent = text
-  el.style.cssText = `position:fixed;left:${x}px;top:${y}px;font:900 1.15rem system-ui,sans-serif;color:${color};` +
-    'text-shadow:0 2px 0 rgba(0,0,0,.5),0 0 12px rgba(255,220,100,.8);pointer-events:none;transform:translate(-50%,-50%)'
-  layer.appendChild(el)
-  el.animate(
-    [{ transform: 'translate(-50%,-30%) scale(0.5)', opacity: 0 }, { transform: 'translate(-50%,-90%) scale(1.15)', opacity: 1, offset: 0.25 }, { transform: 'translate(-50%,-190%) scale(1)', opacity: 0 }],
-    { duration: 1100, easing: 'ease-out' },
-  ).onfinish = () => el.remove()
-}
-
 function flyBadge(layer: HTMLElement, emoji: string, from: DOMRect, to: DOMRect, done: () => void) {
   const el = document.createElement('span')
   el.textContent = emoji
@@ -123,23 +98,6 @@ function CardView({ card, vegetal, index, up, matched, wrong, glow, mystery, onC
       </span>
     </button>
   )
-}
-
-// ===== Compteur qui monte =====
-function CountUp({ to, ms = 1100 }: { to: number; ms?: number }) {
-  const [v, setV] = useState(0)
-  useEffect(() => {
-    let raf = 0
-    const t0 = performance.now()
-    const step = (t: number) => {
-      const p = Math.min(1, (t - t0) / ms)
-      setV(Math.round(to * (1 - Math.pow(1 - p, 3))))
-      if (p < 1) raf = requestAnimationFrame(step)
-    }
-    raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
-  }, [to, ms])
-  return <>{v}</>
 }
 
 const BackIcon = () => (
