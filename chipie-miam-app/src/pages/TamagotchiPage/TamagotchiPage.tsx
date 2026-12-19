@@ -216,6 +216,7 @@ export default function TamagotchiPage() {
   const [drag, setDrag] = useState<DragState | null>(null)
   const [playing, setPlaying] = useState(false)
   const stageRef = useRef<StageHandle>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const sayTimer = useRef(0)
   const dragCleanup = useRef<(() => void) | null>(null)
 
@@ -244,6 +245,11 @@ export default function TamagotchiPage() {
     sayTimer.current = window.setTimeout(() => setLastAction(null), ms)
   }, [])
   useEffect(() => () => { window.clearTimeout(sayTimer.current); dragCleanup.current?.() }, [])
+
+  // Le panneau qui vient de s'ouvrir se place à l'écran
+  useEffect(() => {
+    if (showFeed || showPlay) panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [showFeed, showPlay])
 
   // Persist
   useEffect(() => { saveState(state) }, [state])
@@ -751,16 +757,8 @@ export default function TamagotchiPage() {
             </div>
             <p className={styles.tip}>💡 Glisse 💧 sur la gamelle, 🌾 sur la mangeoire, un légume sur Chipie. Caresse-la du doigt, touche son nez pour un bisou !</p>
 
-            {/* Caractère */}
-            <div className={styles.persona}>
-              <span className={styles.personaTitle}>{quirk.emoji} Chipie est {quirk.label}</span>
-              <span className={styles.personaText}>{quirk.blurb}</span>
-              {favNames && <span className={styles.personaText}>💚 Elle adore : {favNames}</span>}
-              {hatedName && <span className={styles.personaText}>🙅 Elle n’aime pas : {hatedName}</span>}
-            </div>
-
             {showPlay && (
-              <div className={styles.foodPanel}>
+              <div className={styles.foodPanel} ref={panelRef}>
                 <span className={styles.foodTitle}>À quoi jouer ?</span>
                 <div className={styles.playGrid}>
                   <button className={styles.playBtn} onClick={() => startGame('ball')}>
@@ -777,7 +775,7 @@ export default function TamagotchiPage() {
             )}
 
             {showFeed && (
-              <div className={styles.foodPanel}>
+              <div className={styles.foodPanel} ref={panelRef}>
                 <span className={styles.foodTitle}>Glisse un aliment sur Chipie</span>
                 <div className={styles.foodGrid}>
                   {foodOptions.map(v => {
@@ -803,6 +801,14 @@ export default function TamagotchiPage() {
                 </button>
               </div>
             )}
+
+            {/* Caractère */}
+            <div className={styles.persona}>
+              <span className={styles.personaTitle}>{quirk.emoji} Chipie est {quirk.label}</span>
+              <span className={styles.personaText}>{quirk.blurb}</span>
+              {favNames && <span className={styles.personaText}>💚 Elle adore : {favNames}</span>}
+              {hatedName && <span className={styles.personaText}>🙅 Elle n’aime pas : {hatedName}</span>}
+            </div>
           </>
         )}
 
