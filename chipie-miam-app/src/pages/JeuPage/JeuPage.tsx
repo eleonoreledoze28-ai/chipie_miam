@@ -328,9 +328,9 @@ export default function JeuPage() {
                 const cls = [css.intruderBtn, answeredNow ? (isRight ? css.optionCorrect : o.id === game.selected ? css.optionWrong : css.optionFaded) : ''].filter(Boolean).join(' ')
                 return (
                   <button key={o.id} className={cls} style={{ ['--r' as string]: `${(i % 2 ? 1 : -1) * (1 + (i % 3) * 0.6)}deg` }}
-                    disabled={!canPlay} onClick={() => game.answer(o.id)} aria-label={answeredNow ? o.label : `Photo ${i + 1}`}>
+                    disabled={!canPlay} onClick={() => game.answer(o.id)} aria-label={o.label}>
                     <VegetalImage vegetal={o.vegetal!} className={css.photo} loading="eager" />
-                    {answeredNow && <span className={css.intruderName}>{o.label}</span>}
+                    <span className={css.intruderName}>{o.label}</span>
                   </button>
                 )
               })}

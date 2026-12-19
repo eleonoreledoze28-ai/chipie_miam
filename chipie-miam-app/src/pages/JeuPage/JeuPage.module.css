@@ -120,7 +120,7 @@
 .intruderGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .intruderBtn {
   position: relative;
-  padding: 6px 6px 18px;
+  padding: 6px 6px 24px;
   aspect-ratio: 1;
   background: #fffdf7;
   border-radius: 4px;
@@ -141,8 +141,8 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 3px 4px;
-  font-size: 0.62rem;
+  padding: 4px 4px 5px;
+  font-size: 0.7rem;
   font-weight: 800;
   text-align: center;
   color: #3a2a1a;
