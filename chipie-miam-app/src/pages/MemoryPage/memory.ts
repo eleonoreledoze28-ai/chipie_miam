@@ -24,10 +24,10 @@ export const MODES: { id: Mode; label: string; emoji: string; desc: string }[] =
   { id: 'timeattack', label: 'Contre la montre', emoji: '⏱️', desc: '+5 s par paire trouvée' },
   { id: 'flash',      label: 'Mémoire éclair',   emoji: '⚡', desc: 'Les cartes se montrent un instant' },
   { id: 'lives',      label: '3 vies',           emoji: '💖', desc: 'Chaque erreur coûte un cœur' },
-  { id: 'mystery',    label: 'Mystère',          emoji: '🕵️', desc: 'Les photos sont des silhouettes' },
+  { id: 'mystery',    label: 'Mystère',          emoji: '🕵️', desc: 'Une photo de chaque paire est une silhouette' },
 ]
 
-export interface Card { id: string; vegetalId: string; kind: 'image' | 'name' }
+export interface Card { id: string; vegetalId: string; kind: 'a' | 'b' }
 
 // ===== Tirage =====
 export function seedFromString(s: string): number {
@@ -63,8 +63,8 @@ export function makeDeck(pairs: number, rand: () => number): { deck: Card[]; veg
   const vegetals = shuffle(POOL, rand).slice(0, pairs)
   const deck: Card[] = []
   vegetals.forEach((v, i) => {
-    deck.push({ id: `i${i}`, vegetalId: v.id, kind: 'image' })
-    deck.push({ id: `n${i}`, vegetalId: v.id, kind: 'name' })
+    deck.push({ id: `a${i}`, vegetalId: v.id, kind: 'a' })
+    deck.push({ id: `b${i}`, vegetalId: v.id, kind: 'b' })
   })
   return { deck: shuffle(deck, rand), vegetals }
 }

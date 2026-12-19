@@ -198,17 +198,6 @@
 .frontImg { background: #fff; }
 .cardImg { width: 100%; height: 100%; object-fit: cover; display: block; }
 .silhouette { filter: brightness(0) contrast(1.3); background: #f2e6cc; }
-.frontName { padding: 4px; gap: 3px; }
-.catEmoji { font-size: 1.05rem; line-height: 1; opacity: 0.9; }
-.cardName {
-  font-weight: 900;
-  line-height: 1.12;
-  text-align: center;
-  color: #3a2a1a;
-  text-wrap: balance;
-  overflow-wrap: break-word;
-  word-break: normal;
-}
 
 .matched .front { border-color: #f1c75a; box-shadow: 0 0 0 2px #f1c75a, 0 0 18px rgba(241, 199, 90, 0.85); }
 .matched .inner { animation: matchHop 520ms ease-out; }

@@ -101,13 +101,11 @@ interface CardProps {
   wrong: boolean
   glow: boolean
   mystery: boolean
-  nameFs: string
   onClick: () => void
   setRef: (el: HTMLButtonElement | null) => void
 }
 
-function CardView({ card, vegetal, index, up, matched, wrong, glow, mystery, nameFs, onClick, setRef }: CardProps) {
-  const cat = catOf(vegetal)
+function CardView({ card, vegetal, index, up, matched, wrong, glow, mystery, onClick, setRef }: CardProps) {
   return (
     <button
       ref={setRef}
@@ -115,19 +113,12 @@ function CardView({ card, vegetal, index, up, matched, wrong, glow, mystery, nam
       className={[css.card, up || matched ? css.up : '', matched ? css.matched : '', wrong ? css.wrong : '', glow ? css.glow : ''].filter(Boolean).join(' ')}
       style={{ ['--i' as string]: index }}
       onClick={onClick}
-      aria-label={up || matched ? (card.kind === 'name' ? vegetal.nom : `Photo : ${vegetal.nom}`) : 'Carte cachée'}
+      aria-label={up || matched ? vegetal.nom : 'Carte cachée'}
     >
       <span className={css.inner}>
         <span className={`${css.face} ${css.back}`}><CardBack /></span>
-        <span className={`${css.face} ${css.front} ${card.kind === 'image' ? css.frontImg : css.frontName}`}>
-          {card.kind === 'image' ? (
-            <VegetalImage vegetal={vegetal} className={`${css.cardImg} ${mystery && !matched ? css.silhouette : ''}`} />
-          ) : (
-            <>
-              <span className={css.catEmoji}>{cat?.emoji}</span>
-              <span className={css.cardName} style={{ fontSize: nameFs }}>{vegetal.nom}</span>
-            </>
-          )}
+        <span className={`${css.face} ${css.front} ${css.frontImg}`}>
+          <VegetalImage vegetal={vegetal} className={`${css.cardImg} ${mystery && card.kind === 'b' && !matched ? css.silhouette : ''}`} />
         </span>
       </span>
     </button>
@@ -391,7 +382,6 @@ export default function MemoryPage() {
   }
 
   // ----- Partie
-  const nameFs = level.cols >= 6 ? '0.5rem' : level.cols >= 5 ? '0.56rem' : '0.7rem'
   const mystery = cfg.mode === 'mystery'
   const left = cfg.mode === 'timeattack'
   const found = matched.length / 2
@@ -456,7 +446,6 @@ export default function MemoryPage() {
               wrong={wrong.includes(card.id)}
               glow={revealed.includes(card.id) && phase === 'playing'}
               mystery={mystery}
-              nameFs={nameFs}
               onClick={() => game.click(card.id)}
               setRef={el => { cardEls.current[card.id] = el }}
             />
