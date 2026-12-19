@@ -460,7 +460,7 @@ export default function TamagotchiPage() {
     setShowPlay(false)
     setPlaying(true)
     stageRef.current?.startGame(kind)
-    say(kind === 'brush' ? '🪮 Frotte doucement pour retirer les poils !' : kind === 'ball' ? '🎾 Touche le sol pour lancer la balle !' : '🙈 Chipie va se cacher…', 3000)
+    say(kind === 'brush' ? '🪮 Frotte doucement pour retirer les poils !' : kind === 'ball' ? '🎾 Touche le sol pour lancer la balle !' : kind === 'course' ? '🏃 Touche l’écran pour faire sauter Chipie !' : '🙈 Chipie va se cacher…', 3000)
   }, [blockedBySleep, say])
 
   const onGameEnd = useCallback((kind: GameKind, score: number) => {
@@ -476,6 +476,10 @@ export default function TamagotchiPage() {
       setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 18), energie: clamp(prev.energie - 8), totalPlays: prev.totalPlays + 1, coins: prev.coins + 3 }))
       updateCounter('plays')
       say('🎾 Quelle partie ! Chipie est ravie ! +3🪙', 3200)
+    } else if (kind === 'course') {
+      setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 5 * score), energie: clamp(prev.energie - 6), totalPlays: prev.totalPlays + 1, coins: prev.coins + score }))
+      updateCounter('plays')
+      say(score >= 4 ? '🏅 Parcours parfait ! +4🪙' : `🏃 ${score} obstacle${score > 1 ? 's' : ''} sauté${score > 1 ? 's' : ''} ! +${score}🪙`, 3200)
     } else {
       setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 6 * score), totalPlays: prev.totalPlays + 1, coins: prev.coins + score }))
       updateCounter('plays')
@@ -761,6 +765,9 @@ export default function TamagotchiPage() {
                 <div className={styles.playGrid}>
                   <button className={styles.playBtn} onClick={() => startGame('ball')}>
                     <span className={styles.playEmoji}>🎾</span><b>La balle</b><small>Lance, elle court la chercher</small>
+                  </button>
+                  <button className={styles.playBtn} onClick={() => startGame('course')}>
+                    <span className={styles.playEmoji}>🏃</span><b>Le parcours</b><small>Fais-la sauter les obstacles</small>
                   </button>
                   <button className={styles.playBtn} onClick={() => startGame('hide')}>
                     <span className={styles.playEmoji}>🙈</span><b>Où est Chipie ?</b><small>Retrouve-la dans sa cachette</small>

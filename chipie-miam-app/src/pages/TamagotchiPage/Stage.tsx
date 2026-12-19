@@ -11,7 +11,7 @@ import { haptic } from '../../services/haptics'
 import { confetti } from '../../services/confetti'
 import css from './Stage.module.css'
 
-export type GameKind = 'brush' | 'ball' | 'hide'
+export type GameKind = 'brush' | 'ball' | 'hide' | 'course'
 export type DragKind = 'food' | 'water' | 'hay'
 export type EatKind = 'normal' | 'fav' | 'meh'
 
@@ -58,10 +58,15 @@ interface Tuft { id: number; x: number; y: number }
 type Game =
   | { kind: 'brush'; ready: boolean; tufts: Tuft[]; total: number }
   | { kind: 'ball'; catches: number }
+  | { kind: 'course'; running: boolean; results: ('ok' | 'hit' | null)[] }
   | { kind: 'hide'; round: number; answer: number; tries: number; phase: 'hiding' | 'guess' | 'found'; wrong: number | null; found: number }
 
 const BALL_TARGET = 5
 const HIDE_ROUNDS = 3
+const COURSE_XS = [0.3, 0.46, 0.62, 0.78]
+const COURSE_START = 0.1
+const COURSE_END = 0.94
+const COURSE_SPEED = 0.26
 const HIDE_SPOTS: { x: number; kind: 'bush' | 'box' | 'pot' }[] = [
   { x: 0.2, kind: 'bush' }, { x: 0.5, kind: 'box' }, { x: 0.8, kind: 'pot' },
 ]
@@ -92,6 +97,8 @@ export default function Stage(props: Props) {
   const gameRef = useRef<Game | null>(null)
   useEffect(() => { gameRef.current = game }, [game])
   const throwing = useRef(false)
+  const courseRaf = useRef(0)
+  const jumpRef = useRef<(() => void) | null>(null)
 
   // Repères de la scène en fraction de largeur (le dessin est centré dans le cadre)
   const off = Math.max(0, (400 - cw) / 2)
@@ -207,6 +214,8 @@ export default function Stage(props: Props) {
     eng?.freeze(false)
     eng?.release()
     throwing.current = false
+    cancelAnimationFrame(courseRaf.current)
+    jumpRef.current = null
     if (wrapRef.current) wrapRef.current.style.visibility = ''
     if (ballRef.current) ballRef.current.style.opacity = '0'
     setGame(null)
@@ -228,6 +237,54 @@ export default function Stage(props: Props) {
         { act: 'walk', x: 0.5, ms: 600, done: () => { eng.setFace(1) } },
         { act: 'sit', ms: 300, face: 1, done: () => { eng.hold('pet'); setGame(g => (g && g.kind === 'brush' ? { ...g, ready: true } : g)) } },
       ])
+    } else if (kind === 'course') {
+      setGame({ kind, running: false, results: COURSE_XS.map(() => null) })
+      eng.go([{
+        act: 'walk', x: COURSE_START, ms: 600,
+        done: () => {
+          eng.setFace(1)
+          setTimeout(() => {
+            if (gameRef.current?.kind !== 'course') return
+            eng.hold('run')
+            setGame(g => (g && g.kind === 'course' ? { ...g, running: true } : g))
+            let x = COURSE_START, vy = 0, h = 0
+            let last = performance.now()
+            const peaks = COURSE_XS.map(() => 0)
+            const done: boolean[] = COURSE_XS.map(() => false)
+            const results: ('ok' | 'hit' | null)[] = COURSE_XS.map(() => null)
+            jumpRef.current = () => { if (h < 1) { vy = 430; haptic('soft'); playSfx('jump') } }
+            const frame = (t: number) => {
+              const dt = Math.min(0.05, (t - last) / 1000)
+              last = t
+              x += COURSE_SPEED * dt
+              vy -= 1500 * dt
+              h = Math.max(0, h + vy * dt)
+              if (h === 0) vy = 0
+              if (wrapRef.current) wrapRef.current.style.left = `${x * 100}%`
+              if (flipRef.current) flipRef.current.style.transform = `translateY(${-h}px) scaleX(1)`
+              COURSE_XS.forEach((ox, i) => {
+                if (done[i]) return
+                if (Math.abs(x - ox) < 0.05) peaks[i] = Math.max(peaks[i], h)
+                if (x > ox + 0.05) {
+                  done[i] = true
+                  results[i] = peaks[i] >= 28 ? 'ok' : 'hit'
+                  if (results[i] === 'ok') { playSfx('collect'); haptic('tap') } else { playSfx('hit'); haptic('error') }
+                  setGame(g => (g && g.kind === 'course' ? { ...g, results: [...results] } : g))
+                }
+              })
+              if (x >= COURSE_END) {
+                jumpRef.current = null
+                const cleared = results.filter(r => r === 'ok').length
+                eng.place(x)
+                setTimeout(() => endGame('course', cleared), 600)
+                return
+              }
+              courseRaf.current = requestAnimationFrame(frame)
+            }
+            courseRaf.current = requestAnimationFrame(frame)
+          }, 1100)
+        },
+      }])
     } else if (kind === 'ball') {
       setGame({ kind, catches: 0 })
       eng.go([{ act: 'sit', ms: 600 }])
@@ -237,7 +294,7 @@ export default function Stage(props: Props) {
       eng.go([{ act: 'run', x: HIDE_SPOTS[answer].x, ms: 600, done: () => { if (wrapRef.current) wrapRef.current.style.visibility = 'hidden' } }])
       setTimeout(() => setGame(g => (g && g.kind === 'hide' && g.phase === 'hiding' ? { ...g, phase: 'guess' } : g)), 1500)
     }
-  }, [])
+  }, [endGame])
 
   // Balle : un tap lance la balle, Chipie court la chercher
   const throwBall = useCallback((e: RPointerEvent<HTMLDivElement>) => {
@@ -469,6 +526,16 @@ export default function Stage(props: Props) {
           {dropZone('bowl', BOWL_PX, 90, 64, dragKind === 'water')}
           {dropZone('rack', RACK_PX, 84, 80, dragKind === 'hay')}
 
+          {game?.kind === 'course' && COURSE_XS.map((ox, i) => (
+            <span key={i} className={`${css.obstacle} ${game.results[i] === 'hit' ? css.obstacleHit : ''} ${game.results[i] === 'ok' ? css.obstacleOk : ''}`} style={{ left: `${ox * 100}%` }}>
+              {i % 2 === 0 ? (
+                <svg viewBox="0 0 48 36"><rect x="5" y="4" width="5" height="32" rx="2" fill="#c99a52" /><rect x="38" y="4" width="5" height="32" rx="2" fill="#c99a52" /><rect x="4" y="9" width="40" height="5" rx="2" fill="#e5484d" /><rect x="4" y="19" width="40" height="5" rx="2" fill="#fff" /></svg>
+              ) : (
+                <svg viewBox="0 0 48 36"><rect x="3" y="14" width="42" height="20" rx="10" fill="#8a5a33" /><ellipse cx="43" cy="24" rx="5" ry="10" fill="#c99a62" /><ellipse cx="43" cy="24" rx="2.2" ry="5" fill="#8a5a33" /><path d="M10 20 q6 -3 12 0 M20 28 q6 -3 12 0" stroke="#6b4426" strokeWidth="1.6" fill="none" /></svg>
+              )}
+            </span>
+          ))}
+
           {/* cachettes du jeu « Où est Chipie ? » */}
           {game?.kind === 'hide' && HIDE_SPOTS.map((s, i) => (
             <button key={i} type="button" className={`${css.hideSpot} ${game.wrong === i ? css.wrong : ''}`}
@@ -543,6 +610,13 @@ export default function Stage(props: Props) {
       {bubble && <div className={css.bubble} key={bubble} role="status">{bubble}</div>}
 
       {/* mode de jeu : zone de lancer, brosse, aide */}
+      {game?.kind === 'course' && (
+        <div className={css.catcher} onPointerDown={() => jumpRef.current?.()} role="button" aria-label="Sauter">
+          <span className={css.gameHud}>
+            {game.running ? `🏃 Touche pour sauter ! ${game.results.filter(r => r === 'ok').length}/${COURSE_XS.length}` : '🏃 Chipie se met en place… prépare-toi !'}
+          </span>
+        </div>
+      )}
       {game?.kind === 'ball' && (
         <div className={css.catcher} onPointerDown={throwBall} role="button" aria-label="Lancer la balle">
           <span className={css.gameHud}>🎾 {game.catches}/{BALL_TARGET} — touche le sol pour lancer !</span>
