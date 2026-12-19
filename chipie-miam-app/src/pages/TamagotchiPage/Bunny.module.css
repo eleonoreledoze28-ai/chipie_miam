@@ -1,0 +1,161 @@
+/* Chipie vectorielle : toutes les animations sont en CSS, les poses viennent de la classe pose_* */
+
+.root {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform-origin: 92px 178px;
+  --lx: 0;
+  --ly: 0;
+}
+
+.torso { transform-origin: 92px 176px; animation: breathe 3.6s ease-in-out infinite; }
+.head { transform-origin: 138px 120px; transition: transform 380ms cubic-bezier(0.34, 1.3, 0.64, 1); }
+.earNear { transform-origin: 156px 82px; transform: rotate(-6deg); animation: twitch 8s ease-in-out infinite; transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.earFar { transform-origin: 141px 82px; transform: rotate(5deg); animation: twitchFar 9s ease-in-out infinite 1.3s; transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.nose { transform-origin: 181px 102px; animation: noseWiggle 2.6s ease-in-out infinite; }
+.whiskers { transform-origin: 174px 110px; }
+.muzzle { transform-origin: 167px 108px; }
+.eye { transform-origin: 160px 93px; animation: blink 5.2s infinite; }
+.pupil { transform: translate(calc(var(--lx) * 2.6px), calc(var(--ly) * 2.2px)); transition: transform 120ms ease-out; }
+.frontLeg { transform-origin: 133px 144px; transition: transform 380ms cubic-bezier(0.34, 1.3, 0.64, 1); }
+.hindFoot { transform-origin: 70px 172px; }
+.mouth { transform-origin: 178px 110px; }
+
+@keyframes breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.012, 1.03); } }
+@keyframes twitch {
+  0%, 86%, 100% { transform: rotate(-6deg); }
+  89% { transform: rotate(-16deg); }
+  92% { transform: rotate(2deg); }
+  95% { transform: rotate(-10deg); }
+}
+@keyframes twitchFar {
+  0%, 70%, 100% { transform: rotate(5deg); }
+  74% { transform: rotate(14deg); }
+  78% { transform: rotate(0deg); }
+}
+@keyframes noseWiggle { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12, 0.9); } }
+@keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(0.08); } }
+
+/* ===== Humeur ===== */
+.mood_sad .earNear { transform: rotate(-52deg); animation: none; }
+.mood_sad .earFar { transform: rotate(-30deg); animation: none; }
+.mood_sad .torso { animation-duration: 5s; }
+.mood_excited .earNear, .mood_happy .earNear { transform: rotate(-12deg); }
+.mood_excited .earFar, .mood_happy .earFar { transform: rotate(10deg); }
+
+/* ===== Marche et course : petits bonds ===== */
+.pose_walk { animation: hopWalk 0.6s ease-in-out infinite; }
+.pose_run { animation: hopRun 0.38s ease-in-out infinite; }
+.pose_walk .earNear, .pose_run .earNear { transform: rotate(-22deg); animation: none; }
+.pose_run .earNear { transform: rotate(-42deg); }
+.pose_walk .head { transform: rotate(-4deg); }
+.pose_run .head { transform: rotate(-9deg); }
+.pose_run .torso { transform: scaleX(1.06); animation: none; }
+@keyframes hopWalk {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  40% { transform: translateY(-9px) rotate(-3deg); }
+  70% { transform: translateY(-2px) rotate(2deg); }
+}
+@keyframes hopRun {
+  0%, 100% { transform: translateY(0) rotate(2deg); }
+  45% { transform: translateY(-17px) rotate(-5deg); }
+}
+
+/* ===== Renifler ===== */
+.pose_sniff .head { animation: sniffHead 1.1s ease-in-out infinite; }
+.pose_sniff .nose { animation: noseFast 0.2s linear infinite; }
+.pose_sniff .whiskers { animation: noseFast 0.2s linear infinite; }
+@keyframes sniffHead { 0%, 100% { transform: translate(0, 0) rotate(-6deg); } 50% { transform: translate(5px, 4px) rotate(8deg); } }
+@keyframes noseFast { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.3, 0.8); } }
+
+/* ===== Brouter / manger / boire : tête baissée ===== */
+.pose_graze .head, .pose_drink .head, .pose_eat .head { animation: chewHead 0.42s ease-in-out infinite; }
+.pose_graze .muzzle, .pose_drink .muzzle, .pose_eat .muzzle { animation: chewMuzzle 0.21s ease-in-out infinite; }
+.pose_graze .earNear, .pose_drink .earNear, .pose_eat .earNear { transform: rotate(-26deg); animation: none; }
+.pose_drink .head { animation-duration: 0.7s; }
+@keyframes chewHead {
+  0%, 100% { transform: translate(8px, 40px) rotate(30deg); }
+  50% { transform: translate(8px, 44px) rotate(34deg); }
+}
+@keyframes chewMuzzle { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.82); } }
+
+/* ===== Toilette ===== */
+.pose_groom .head { transform: translate(6px, 20px) rotate(18deg); }
+.pose_groom .frontLeg { animation: wash 0.5s ease-in-out infinite; }
+.pose_groom .earNear { transform: rotate(-36deg); animation: none; }
+@keyframes wash {
+  0%, 100% { transform: rotate(-124deg); }
+  50% { transform: rotate(-142deg); }
+}
+
+/* ===== Binky : saut de joie avec vrille ===== */
+.pose_binky { animation: binky 0.9s cubic-bezier(0.3, 0.6, 0.4, 1) both; }
+.pose_binky .earNear { transform: rotate(-60deg); animation: none; }
+.pose_binky .earFar { transform: rotate(-40deg); animation: none; }
+.pose_binky .head { transform: rotate(-8deg); }
+.pose_binky .hindFoot { animation: kick 0.9s ease-out both; }
+@keyframes binky {
+  0% { transform: translateY(0) rotate(0) scale(1, 1); }
+  14% { transform: translateY(0) rotate(0) scale(1.06, 0.88); }
+  38% { transform: translateY(-52px) rotate(-16deg) scale(0.95, 1.07); }
+  58% { transform: translateY(-58px) rotate(14deg) scale(1.04, 0.96); }
+  80% { transform: translateY(-8px) rotate(-3deg); }
+  90% { transform: translateY(0) scale(1.07, 0.9); }
+  100% { transform: translateY(0) rotate(0) scale(1, 1); }
+}
+@keyframes kick { 0%, 30% { transform: rotate(0); } 55% { transform: rotate(-34deg); } 100% { transform: rotate(0); } }
+
+.pose_hop { animation: smallHop 0.5s ease-out both; }
+@keyframes smallHop {
+  0% { transform: translateY(0) scale(1, 1); }
+  25% { transform: translateY(0) scale(1.05, 0.9); }
+  55% { transform: translateY(-22px) scale(0.96, 1.05); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+/* ===== Bâillement ===== */
+.pose_yawn .head { animation: yawnHead 1.9s ease-in-out both; }
+.pose_yawn .earNear { transform: rotate(-30deg); animation: none; }
+@keyframes yawnHead {
+  0%, 100% { transform: rotate(0deg); }
+  25%, 70% { transform: rotate(-16deg) translate(-2px, -3px); }
+}
+
+/* ===== Étirement ===== */
+.pose_stretch { animation: stretchBody 1.8s ease-in-out both; }
+.pose_stretch .head { transform: translate(14px, 30px) rotate(22deg); }
+.pose_stretch .earNear { transform: rotate(-30deg); animation: none; }
+@keyframes stretchBody {
+  0%, 100% { transform: scale(1, 1); }
+  40%, 70% { transform: scale(1.08, 0.94) rotate(-3deg); }
+}
+
+/* ===== Sommeil ===== */
+.pose_sleep .head { transform: translate(10px, 36px) rotate(30deg); }
+.pose_sleep .torso { animation: sleepBreathe 4s ease-in-out infinite; }
+.pose_sleep .earNear { transform: rotate(-78deg); animation: none; }
+.pose_sleep .earFar { transform: rotate(-62deg); animation: none; }
+.pose_sleep .eye { animation: none; }
+.pose_sleep .nose { animation-duration: 4s; }
+@keyframes sleepBreathe { 0%, 100% { transform: scale(1, 0.93); } 50% { transform: scale(1.02, 0.98); } }
+.zzz text { animation: zzz 3s ease-in-out infinite; opacity: 0; }
+.z2 { animation-delay: 0.9s !important; }
+.z3 { animation-delay: 1.8s !important; }
+@keyframes zzz { 0% { opacity: 0; transform: translate(0, 6px); } 30%, 60% { opacity: 1; } 100% { opacity: 0; transform: translate(8px, -14px); } }
+
+/* ===== Caresse ===== */
+.pose_pet .head { transform: translate(5px, 9px) rotate(10deg); }
+.pose_pet .earNear { transform: rotate(-52deg); animation: none; }
+.pose_pet .earFar { transform: rotate(-30deg); animation: none; }
+.pose_pet .torso { animation: purr 0.14s linear infinite; }
+@keyframes purr { 0%, 100% { transform: translateX(0) scaleY(1); } 50% { transform: translateX(0.8px) scaleY(1.012); } }
+
+/* ===== Pas content ===== */
+.pose_meh .head { transform: translate(-6px, 4px) rotate(-12deg); }
+.pose_meh .earNear { transform: rotate(-58deg); animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .root, .root * { animation: none !important; }
+}

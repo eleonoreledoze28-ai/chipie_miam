@@ -1,12 +1,19 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { VEGETAUX, CATEGORIES } from '../../data/vegetaux'
-import ChipieSvg, { type ChipieMood } from './ChipieSvg'
+import { VEGETAUX, CATEGORIES, type Vegetal } from '../../data/vegetaux'
+import Stage, { type StageHandle, type GameKind, type DragKind } from './Stage'
+import type { BunnyMood } from './Bunny'
+import { QUIRKS, greeting, rollPersonality, type QuirkId } from './life'
+import { isBedtime, sceneWeatherFromKind, type SceneWeather } from './skyLight'
 import {
   SEASONS, WEATHER_INFO, ACHIEVEMENTS, SHOP_ITEMS, RANDOM_EVENTS,
-  getLevel, getMood, getSeason, getWeather, getTimeOfDay, pickDailyQuests,
+  getLevel, getMood, getSeason, getWeather, pickDailyQuests,
   type AchievementCheckState,
 } from './tamagotchiData'
+import { useWeather } from '../../services/weather'
+import { playSfx } from '../../services/sfx'
+import { haptic } from '../../services/haptics'
+import { confetti } from '../../services/confetti'
 import styles from './TamagotchiPage.module.css'
 import VegetalImage from '../../components/VegetalImage/VegetalImage'
 
@@ -55,6 +62,14 @@ interface TamaState {
   uniqueFoodsGiven: string[]
   totalPets: number; totalBrushes: number; totalPlays: number
   questsCompletedTotal: number
+  // Caractère de Chipie (tiré une fois pour toutes)
+  quirk: QuirkId
+  favFoods: string[]
+  dislikedFood: string
+  // Événements
+  celebrated: string
+  lastSeason: string
+  parcelDay: string
   // Daily state
   dailyDate: string
   dailyCounters: DailyCounters
@@ -75,6 +90,8 @@ function defaultState(): TamaState {
     unlockedAchievements: [], ownedItems: [], equippedAccessory: null,
     equippedDecorations: [], equippedBackground: null, uniqueFoodsGiven: [],
     totalPets: 0, totalBrushes: 0, totalPlays: 0, questsCompletedTotal: 0,
+    ...rollPersonality(String(Date.now()), VEGETAUX),
+    celebrated: '', lastSeason: '', parcelDay: '',
     dailyDate: today, dailyCounters: { ...DEFAULT_COUNTERS },
     dailyQuestProgress: pickDailyQuests(today).map(q => ({ id: q.id, progress: 0, claimed: false })),
   }
@@ -94,11 +111,16 @@ function migrateOldState(): TamaState | null {
   } catch { return null }
 }
 
+const hourOf = (d: Date) => d.getHours() + d.getMinutes() / 60
+
 function loadState(): TamaState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       const s = JSON.parse(raw) as TamaState
+      // Anciennes sauvegardes : Chipie se découvre un caractère
+      if (!s.quirk) Object.assign(s, rollPersonality(String(Date.now()), VEGETAUX))
+      s.celebrated ??= ''; s.lastSeason ??= ''; s.parcelDay ??= ''
       // Reset daily if new day
       const today = new Date().toISOString().split('T')[0]
       if (s.dailyDate !== today) {
@@ -121,10 +143,16 @@ function applyDecay(state: TamaState): TamaState {
   const mins = (now - state.lastUpdate) / 60000
   if (mins < 0.5) return { ...state, lastUpdate: now }
   const s = { ...state, lastUpdate: now }
-  s.faim = clamp(s.faim - mins * 0.35)
-  s.soif = clamp(s.soif - mins * 0.45)
+  // La nuit Chipie dort : elle a moins faim et récupère de l'énergie
+  let night = 0
+  const steps = Math.min(Math.floor(mins / 10), 144)
+  for (let i = 0; i < steps; i++) if (isBedtime(hourOf(new Date(now - i * 600000)))) night += 10
+  night = Math.min(night, mins)
+  const day = mins - night
+  s.faim = clamp(s.faim - day * 0.35 - night * 0.12)
+  s.soif = clamp(s.soif - day * 0.45 - night * 0.18)
   s.bonheur = clamp(s.bonheur - mins * 0.12)
-  s.energie = clamp(s.energie - mins * 0.2)
+  s.energie = clamp(s.energie - day * 0.2 + night * 0.3)
   s.proprete = clamp(s.proprete - mins * 0.08)
   // Health depends on other stats
   const avg = (s.faim + s.soif + s.bonheur + s.energie + s.proprete) / 5
@@ -149,9 +177,8 @@ function getDialogue(s: TamaState): string {
   return ''
 }
 
-function getChipieMood(s: TamaState, sleeping: boolean, eating: boolean): ChipieMood {
-  if (sleeping) return 'sleeping'
-  if (eating) return 'eating'
+function getBunnyMood(s: TamaState): BunnyMood {
+  if (Math.min(s.faim, s.soif, s.bonheur, s.energie, s.proprete) <= 12) return 'sad'
   const avg = (s.faim + s.soif + s.bonheur + s.energie + s.sante + s.proprete) / 6
   if (avg >= 85) return 'excited'
   if (avg >= 70) return 'happy'
@@ -163,62 +190,69 @@ function getChipieMood(s: TamaState, sleeping: boolean, eating: boolean): Chipie
 // ===== Tabs =====
 type TabId = 'soins' | 'quetes' | 'boutique' | 'succes'
 
+interface DragState {
+  kind: DragKind
+  x: number
+  y: number
+  veg?: Vegetal
+}
+
 // ===== Component =====
 export default function TamagotchiPage() {
   const navigate = useNavigate()
+  // Temps passé loin de Chipie (lu avant que l'état soit mis à jour)
+  const [away] = useState(() => (Date.now() - loadState().lastUpdate) / 3600000)
   const [state, setState] = useState(() => applyDecay(loadState()))
   const [foodOptions, setFoodOptions] = useState(() => getRandomFood(6))
   const [lastAction, setLastAction] = useState<string | null>(null)
   const [showFeed, setShowFeed] = useState(false)
+  const [showPlay, setShowPlay] = useState(false)
   const [event, setEvent] = useState<string | null>(null)
-  const [zzz, setZzz] = useState(false)
-  const [eating, setEating] = useState(false)
   const [tab, setTab] = useState<TabId>('soins')
-  const [particles, setParticles] = useState<{ id: number; emoji: string; x: number }[]>([])
   const [newAchievement, setNewAchievement] = useState<string | null>(null)
+  const [now, setNow] = useState(() => new Date())
+  const [butterfly, setButterfly] = useState(false)
+  const [parcel, setParcel] = useState(false)
+  const [drag, setDrag] = useState<DragState | null>(null)
+  const [playing, setPlaying] = useState(false)
+  const stageRef = useRef<StageHandle>(null)
+  const sayTimer = useRef(0)
+  const dragCleanup = useRef<(() => void) | null>(null)
 
-  // Positions de la pluie, de la neige et des étoiles : tirées une seule fois,
-  // sinon elles changeraient de place à chaque rafraîchissement de l'écran
-  const [sky] = useState(() => {
-    const rand = (min: number, span: number) => min + Math.random() * span
-    return {
-      rain: Array.from({ length: 25 }, () => ({
-        left: `${rand(0, 100)}%`,
-        animationDelay: `${rand(0, 1)}s`,
-        animationDuration: `${rand(0.4, 0.3)}s`,
-      })),
-      snow: Array.from({ length: 20 }, () => ({
-        left: `${rand(0, 100)}%`,
-        animationDelay: `${rand(0, 3)}s`,
-        animationDuration: `${rand(2, 2)}s`,
-        fontSize: `${rand(6, 8)}px`,
-      })),
-      stars: Array.from({ length: 18 }, () => ({
-        left: `${rand(3, 94)}%`,
-        top: `${rand(3, 45)}%`,
-        animationDelay: `${rand(0, 3)}s`,
-        width: `${rand(1.5, 2.5)}px`,
-        height: `${rand(1.5, 2.5)}px`,
-      })),
-    }
-  })
+  const realWeather = useWeather()
+  const hour = hourOf(now)
+  const today = now.toISOString().split('T')[0]
 
   // Derived
-  const daysAlive = Math.floor((Date.now() - new Date(state.startDate + 'T00:00:00').getTime()) / 86400000)
+  const daysAlive = Math.floor((now.getTime() - new Date(state.startDate + 'T00:00:00').getTime()) / 86400000)
   const season = getSeason(daysAlive)
-  const weather = getWeather(daysAlive, season)
-  const timeOfDay = getTimeOfDay()
+  const weather: SceneWeather = realWeather ? sceneWeatherFromKind(realWeather.kind) : getWeather(daysAlive, season)
   const seasonData = SEASONS[season]
   const weatherData = WEATHER_INFO[weather]
   const levelInfo = getLevel(state.totalFed)
   const statAvg = (state.faim + state.soif + state.bonheur + state.energie + state.sante + state.proprete) / 6
   const mood = getMood(statAvg)
   const dialogue = getDialogue(state)
-  const chipieMood = getChipieMood(state, zzz, eating)
+  const bunnyMood = getBunnyMood(state)
   const dailyQuests = useMemo(() => pickDailyQuests(state.dailyDate), [state.dailyDate])
+  const birthdayToday = daysAlive >= 29 && ((daysAlive + 1) % 50 === 0 || (daysAlive >= 360 && state.startDate.slice(5) === today.slice(5)))
+  const cake = birthdayToday && state.celebrated !== today
+
+  const say = useCallback((text: string, ms = 2600) => {
+    setLastAction(text)
+    window.clearTimeout(sayTimer.current)
+    sayTimer.current = window.setTimeout(() => setLastAction(null), ms)
+  }, [])
+  useEffect(() => () => { window.clearTimeout(sayTimer.current); dragCleanup.current?.() }, [])
 
   // Persist
   useEffect(() => { saveState(state) }, [state])
+
+  // L'heure avance : la lumière du jardin aussi
+  useEffect(() => {
+    const i = setInterval(() => setNow(new Date()), 60000)
+    return () => clearInterval(i)
+  }, [])
 
   // Decay every 30s
   useEffect(() => {
@@ -226,18 +260,45 @@ export default function TamagotchiPage() {
     return () => clearInterval(i)
   }, [])
 
-  // Random events every 60s
+  // Accueil : Chipie réagit au temps passé depuis ta dernière visite
+  useEffect(() => {
+    const first = state.totalFed === 0 && state.totalPets === 0 && away < 0.05
+    const t = setTimeout(() => say(greeting(away, hourOf(new Date()), first), 4800), 700)
+    return () => clearTimeout(t)
+    // une seule fois à l'arrivée
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Changement de saison
+  useEffect(() => {
+    if (state.lastSeason === season) return
+    if (state.lastSeason) {
+      setEvent(`${seasonData.emoji} ${seasonData.label} : le jardin change de décor !`)
+      setTimeout(() => setEvent(null), 5000)
+    }
+    setState(prev => ({ ...prev, lastSeason: season }))
+  }, [season, seasonData, state.lastSeason])
+
+  // Événements : papillon à attraper, colis, petits textes
   useEffect(() => {
     const i = setInterval(() => {
-      if (Math.random() > 0.45) {
+      const h = hourOf(new Date())
+      const calm = h >= 6.5 && h < 21 && weather !== 'pluie' && weather !== 'orage'
+      const r = Math.random()
+      if (calm && r < 0.2) {
+        setButterfly(true)
+        setTimeout(() => setButterfly(false), 11500)
+      } else if (!isBedtime(h) && r > 0.86) {
+        setParcel(p => p || state.parcelDay !== new Date().toISOString().split('T')[0])
+      } else if (r > 0.6) {
         const ev = RANDOM_EVENTS[Math.floor(Math.random() * RANDOM_EVENTS.length)]
         setEvent(ev.text)
         setState(prev => ({ ...prev, [ev.stat]: clamp((prev as unknown as Record<string, number>)[ev.stat] + ev.value) }))
         setTimeout(() => setEvent(null), 4000)
       }
-    }, 60000)
+    }, 38000)
     return () => clearInterval(i)
-  }, [])
+  }, [weather, state.parcelDay])
 
   // Achievement check
   useEffect(() => {
@@ -265,19 +326,12 @@ export default function TamagotchiPage() {
       const first = ACHIEVEMENTS.find(a => a.id === newUnlocks[0])
       if (first) {
         setNewAchievement(`${first.icon} ${first.name}`)
+        confetti(40)
+        haptic('win')
         setTimeout(() => setNewAchievement(null), 3500)
       }
     }
   }, [state.totalFed, state.totalPets, state.totalBrushes, state.totalPlays, state.ownedItems.length, state.questsCompletedTotal, daysAlive, statAvg])
-
-  // Particles
-  const spawnParticles = useCallback((emojis: string[]) => {
-    const newP = emojis.map((emoji, i) => ({
-      id: Date.now() + i, emoji, x: 30 + Math.random() * 40,
-    }))
-    setParticles(prev => [...prev, ...newP])
-    setTimeout(() => setParticles(prev => prev.filter(p => !newP.find(n => n.id === p.id))), 1500)
-  }, [])
 
   // Update daily counters helper
   const updateCounter = useCallback((key: keyof DailyCounters, amount = 1) => {
@@ -298,84 +352,204 @@ export default function TamagotchiPage() {
     })
   }, [dailyQuests])
 
+  /** La nuit, Chipie dort dans son panier : on ne la dérange pas pour un repas. */
+  const blockedBySleep = useCallback(() => {
+    if (!stageRef.current?.sleepingTight()) return false
+    say('Chut… Chipie dort 🌙 Touche-la doucement pour la réveiller.', 3200)
+    haptic('soft')
+    return true
+  }, [say])
+
   // Actions
-  const feed = useCallback((vegetal: typeof VEGETAUX[number]) => {
+  const feed = useCallback((vegetal: Vegetal) => {
+    if (blockedBySleep()) return
+    const fav = state.favFoods.includes(vegetal.id)
+    const hated = state.dislikedFood === vegetal.id
+    const bad = vegetal.restriction === 'a_eviter'
     let faimBoost = 15, bonheurBoost = 10
     if (vegetal.categorie === 'fruits') { faimBoost = 8; bonheurBoost = 18 }
     if (vegetal.categorie === 'salades') { faimBoost = 22; bonheurBoost = 6 }
     if (vegetal.categorie === 'aromatiques') { faimBoost = 12; bonheurBoost = 14 }
-    if (vegetal.restriction === 'a_eviter') { faimBoost = -8; bonheurBoost = -12 }
+    if (fav) { faimBoost = Math.round(faimBoost * 1.4); bonheurBoost += 16 }
+    if (hated) { faimBoost = 4; bonheurBoost = -4 }
+    if (bad) { faimBoost = -8; bonheurBoost = -12 }
     const cat = CATEGORIES.find(c => c.id === vegetal.categorie)
 
-    setEating(true)
     setState(prev => ({
       ...prev,
       faim: clamp(prev.faim + faimBoost),
       bonheur: clamp(prev.bonheur + bonheurBoost),
-      totalFed: prev.totalFed + 1, coins: prev.coins + 1,
+      totalFed: prev.totalFed + 1, coins: prev.coins + (fav ? 3 : 1),
       uniqueFoodsGiven: prev.uniqueFoodsGiven.includes(vegetal.id) ? prev.uniqueFoodsGiven : [...prev.uniqueFoodsGiven, vegetal.id],
     }))
     updateCounter('feeds')
     if (vegetal.categorie === 'fruits') updateCounter('fruits')
 
-    if (vegetal.restriction === 'a_eviter') {
-      setLastAction(`😵 Beurk ! Chipie recrache ${vegetal.nom} !`)
+    if (bad) {
+      stageRef.current?.eat('meh')
+      haptic('error'); playSfx('error')
+      say(`😵 Beurk ! Chipie recrache ${vegetal.nom} !`)
+    } else if (hated) {
+      stageRef.current?.eat('meh')
+      haptic('soft')
+      say(`😒 Pfff… ${vegetal.nom}, ce n'est pas mon truc.`)
+    } else if (fav) {
+      stageRef.current?.eat('fav')
+      haptic('success'); playSfx('chime')
+      say(`😍 ${vegetal.nom} !!! C'est mon préféré ! 💖`, 3200)
     } else {
-      setLastAction(`😋 Miam ! Chipie adore ${vegetal.nom} ! ${cat?.emoji || ''}`)
-      spawnParticles(['✨', '😋', '⭐'])
+      stageRef.current?.eat('normal')
+      haptic('tap'); playSfx('pop')
+      say(`😋 Miam ! Chipie adore ${vegetal.nom} ! ${cat?.emoji || ''}`)
     }
     setShowFeed(false)
     setFoodOptions(getRandomFood(6))
-    setTimeout(() => { setLastAction(null); setEating(false) }, 2500)
-  }, [updateCounter, spawnParticles])
+  }, [blockedBySleep, state.favFoods, state.dislikedFood, updateCounter, say])
 
   const giveWater = useCallback(() => {
+    if (blockedBySleep()) return
     setState(prev => ({ ...prev, soif: clamp(prev.soif + 25), bonheur: clamp(prev.bonheur + 4) }))
     updateCounter('waters')
-    setLastAction('💧 Glou glou ! Chipie boit avec plaisir !')
-    spawnParticles(['💧', '💦', '✨'])
-    setTimeout(() => setLastAction(null), 2000)
-  }, [updateCounter, spawnParticles])
+    stageRef.current?.drink()
+    haptic('tap'); playSfx('pop')
+    say('💧 Glou glou ! Chipie boit avec plaisir !')
+  }, [blockedBySleep, updateCounter, say])
 
   const giveHay = useCallback(() => {
+    if (blockedBySleep()) return
     setState(prev => ({ ...prev, faim: clamp(prev.faim + 12), bonheur: clamp(prev.bonheur + 4), energie: clamp(prev.energie + 3) }))
     updateCounter('hays')
-    setLastAction('🌾 Crunch crunch ! Chipie grignote son foin !')
-    spawnParticles(['🌾', '✨'])
-    setTimeout(() => setLastAction(null), 2000)
-  }, [updateCounter, spawnParticles])
+    stageRef.current?.hay()
+    haptic('tap'); playSfx('pop')
+    say('🌾 Crunch crunch ! Chipie grignote son foin !')
+  }, [blockedBySleep, updateCounter, say])
 
   const petAction = useCallback(() => {
-    setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 15), totalPets: prev.totalPets + 1 }))
+    if (blockedBySleep()) return
+    stageRef.current?.hug()
+    haptic('soft')
+    say('🥰 Chipie vient se blottir… caresse-la avec ton doigt !', 3200)
+  }, [blockedBySleep, say])
+
+  /** Un « câlin » accompli en caressant Chipie du doigt */
+  const onStroke = useCallback(() => {
+    setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 5), totalPets: prev.totalPets + 1 }))
     updateCounter('pets')
-    setLastAction('🥰 Chipie ferme les yeux de bonheur...')
-    spawnParticles(['❤️', '💕', '🥰'])
-    setTimeout(() => setLastAction(null), 2000)
-  }, [updateCounter, spawnParticles])
+    setLastAction(cur => cur ?? '🥰 Chipie ferme les yeux de bonheur…')
+    window.clearTimeout(sayTimer.current)
+    sayTimer.current = window.setTimeout(() => setLastAction(null), 2000)
+  }, [updateCounter])
 
-  const brushAction = useCallback(() => {
-    setState(prev => ({ ...prev, proprete: clamp(prev.proprete + 25), bonheur: clamp(prev.bonheur + 8), totalBrushes: prev.totalBrushes + 1 }))
-    updateCounter('brushes')
-    setLastAction('✨ Chipie est toute propre et douce !')
-    spawnParticles(['✨', '🧹', '💫'])
-    setTimeout(() => setLastAction(null), 2000)
-  }, [updateCounter, spawnParticles])
+  const onKiss = useCallback(() => {
+    setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 2) }))
+    say('😚 Smack ! Un bisou sur le nez !', 1800)
+  }, [say])
 
-  const playAction = useCallback(() => {
-    setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 18), energie: clamp(prev.energie - 8), totalPlays: prev.totalPlays + 1 }))
-    updateCounter('plays')
-    setLastAction('🎾 Chipie saute et court partout !')
-    spawnParticles(['🎾', '⭐', '🏃'])
-    setTimeout(() => setLastAction(null), 2500)
-  }, [updateCounter, spawnParticles])
+  const onWake = useCallback(() => say('Mmh… j’étais bien, moi ! 😴', 2600), [say])
 
   const sleepAction = useCallback(() => {
-    setZzz(true)
+    if (blockedBySleep()) return
     setState(prev => ({ ...prev, energie: clamp(prev.energie + 30), bonheur: clamp(prev.bonheur + 5), sante: clamp(prev.sante + 5) }))
     updateCounter('sleeps')
-    setLastAction('💤 Chipie fait une douce sieste...')
-    setTimeout(() => { setZzz(false); setLastAction(null) }, 3500)
-  }, [updateCounter])
+    stageRef.current?.nap(4800)
+    say('💤 Chipie file dans son panier pour une sieste…', 3600)
+  }, [blockedBySleep, updateCounter, say])
+
+  const startGame = useCallback((kind: GameKind) => {
+    if (blockedBySleep()) return
+    setShowPlay(false)
+    setPlaying(true)
+    stageRef.current?.startGame(kind)
+    say(kind === 'brush' ? '🪮 Frotte doucement pour retirer les poils !' : kind === 'ball' ? '🎾 Touche le sol pour lancer la balle !' : '🙈 Chipie va se cacher…', 3000)
+  }, [blockedBySleep, say])
+
+  const onGameEnd = useCallback((kind: GameKind, score: number) => {
+    setPlaying(false)
+    if (score <= 0) { say('D’accord, on arrête ! 🐰', 1800); return }
+    confetti(36)
+    haptic('win'); playSfx('chime')
+    if (kind === 'brush') {
+      setState(prev => ({ ...prev, proprete: clamp(prev.proprete + 25), bonheur: clamp(prev.bonheur + 8), totalBrushes: prev.totalBrushes + 1, coins: prev.coins + 2 }))
+      updateCounter('brushes')
+      say('✨ Chipie est toute propre et douce ! +2🪙', 3200)
+    } else if (kind === 'ball') {
+      setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 18), energie: clamp(prev.energie - 8), totalPlays: prev.totalPlays + 1, coins: prev.coins + 3 }))
+      updateCounter('plays')
+      say('🎾 Quelle partie ! Chipie est ravie ! +3🪙', 3200)
+    } else {
+      setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 6 * score), totalPlays: prev.totalPlays + 1, coins: prev.coins + score }))
+      updateCounter('plays')
+      say(score >= 3 ? '🏆 Tu m’as trouvée 3 fois ! +3🪙' : `🙈 Trouvée ${score} fois ! +${score}🪙`, 3200)
+    }
+  }, [updateCounter, say])
+
+  // Événements
+  const catchButterfly = useCallback(() => {
+    setButterfly(false)
+    setState(prev => ({ ...prev, bonheur: clamp(prev.bonheur + 6), coins: prev.coins + 2 }))
+    stageRef.current?.binky()
+    confetti(24)
+    say('🦋 Attrapé ! Chipie est toute contente ! +2🪙', 2800)
+  }, [say])
+
+  const openParcel = useCallback(() => {
+    setParcel(false)
+    const roll = Math.random()
+    const coins = 6 + Math.floor(Math.random() * 12)
+    setState(prev => ({
+      ...prev, parcelDay: today,
+      coins: prev.coins + coins,
+      bonheur: clamp(prev.bonheur + 8),
+      faim: roll > 0.55 ? clamp(prev.faim + 14) : prev.faim,
+    }))
+    confetti(48)
+    say(roll > 0.55 ? `📦 Un colis de carottes ! 🥕 +${coins}🪙` : `📦 Un colis surprise ! +${coins}🪙`, 3400)
+  }, [say, today])
+
+  const blowCake = useCallback(() => {
+    setState(prev => ({ ...prev, celebrated: today, coins: prev.coins + 25, bonheur: 100 }))
+    stageRef.current?.binky()
+    say(`🎂 Jour ${daysAlive + 1} ensemble ! Joyeux anniversaire Chipie ! +25🪙`, 5000)
+  }, [today, daysAlive, say])
+
+  // Glisser un objet vers Chipie, la gamelle ou la mangeoire
+  const beginDrag = useCallback((e: ReactPointerEvent, kind: DragKind, veg?: Vegetal) => {
+    if (playing) return
+    dragCleanup.current?.()
+    const startX = e.clientX, startY = e.clientY
+    let moved = false
+    const finish = (ev: PointerEvent, cancelled: boolean) => {
+      cleanup()
+      setDrag(null)
+      if (cancelled) return
+      const target = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-drop]')?.dataset.drop
+      const good = kind === 'food' ? target === 'chipie' : kind === 'water' ? target === 'bowl' : target === 'rack'
+      if (!moved || good) {
+        if (kind === 'food' && veg) feed(veg)
+        else if (kind === 'water') giveWater()
+        else if (kind === 'hay') giveHay()
+      } else {
+        say(kind === 'food' ? 'Glisse-le sur Chipie ! 🐰' : kind === 'water' ? 'Verse l’eau dans la gamelle ! 💧' : 'Mets le foin dans la mangeoire ! 🌾', 2200)
+      }
+    }
+    const onMove = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 9) moved = true
+      setDrag({ kind, veg, x: ev.clientX, y: ev.clientY })
+    }
+    const onUp = (ev: PointerEvent) => finish(ev, false)
+    const onCancel = (ev: PointerEvent) => finish(ev, true)
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      dragCleanup.current = null
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    dragCleanup.current = cleanup
+    setDrag({ kind, veg, x: e.clientX, y: e.clientY })
+  }, [playing, feed, giveWater, giveHay, say])
 
   // Claim quest reward
   const claimQuest = useCallback((questId: string) => {
@@ -390,8 +564,8 @@ export default function TamagotchiPage() {
         q.id === questId ? { ...q, claimed: true } : q
       ),
     }))
-    spawnParticles(['🪙', '⭐', '🎉'])
-  }, [dailyQuests, spawnParticles])
+    confetti(40); haptic('success'); playSfx('collect')
+  }, [dailyQuests])
 
   // Buy item
   const buyItem = useCallback((itemId: string) => {
@@ -402,8 +576,8 @@ export default function TamagotchiPage() {
       coins: prev.coins - item.price,
       ownedItems: [...prev.ownedItems, itemId],
     }))
-    spawnParticles(['🛍️', '✨', '🎉'])
-  }, [state.coins, state.ownedItems, spawnParticles])
+    confetti(30); haptic('success'); playSfx('collect')
+  }, [state.coins, state.ownedItems])
 
   // Equip item
   const equipItem = useCallback((itemId: string) => {
@@ -421,15 +595,6 @@ export default function TamagotchiPage() {
     }
   }, [state.ownedItems])
 
-  // Scene colors
-  const skyColors = (() => {
-    if (timeOfDay === 'nuit') return { sky1: '#1a1a2e', sky2: '#16213e' }
-    if (timeOfDay === 'aube') return { sky1: '#FFE0B2', sky2: '#FFCC80' }
-    if (timeOfDay === 'crepuscule') return { sky1: '#FF8A65', sky2: '#FFAB91' }
-    if (timeOfDay === 'soir') return { sky1: '#FFB74D', sky2: '#FFE0B2' }
-    return seasonData.colors
-  })()
-
   // Stats array for rendering
   const stats = [
     { key: 'faim', icon: '🥬', label: 'Faim', value: state.faim, color: '#4CAF50' },
@@ -439,6 +604,22 @@ export default function TamagotchiPage() {
     { key: 'sante', icon: '❤️', label: 'Santé', value: state.sante, color: '#F44336' },
     { key: 'proprete', icon: '✨', label: 'Propreté', value: state.proprete, color: '#9C27B0' },
   ]
+
+  const quirk = QUIRKS[state.quirk]
+  const nameOf = (id: string) => VEGETAUX.find(v => v.id === id)?.nom
+  const favNames = state.favFoods.map(nameOf).filter(Boolean).join(', ')
+  const hatedName = nameOf(state.dislikedFood)
+  const bubble = (playing || isBedtime(hour)) && !lastAction ? null : (lastAction || dialogue || null)
+
+  // Gestes de soin : certains se glissent, les autres se touchent
+  const dragBtn = (kind: DragKind, emoji: string, label: string) => (
+    <button key={label} className={`${styles.actionBtn} ${styles.dragBtn}`}
+      onPointerDown={e => { if (e.button === 0 || e.pointerType !== 'mouse') beginDrag(e, kind) }}
+      onClick={e => { if (e.detail === 0) (kind === 'water' ? giveWater : giveHay)() }}>
+      <span className={styles.actionEmoji}>{emoji}</span>
+      <span className={styles.actionLabel}>{label}</span>
+    </button>
+  )
 
   return (
     <div className={styles.page}>
@@ -466,187 +647,32 @@ export default function TamagotchiPage() {
         <span className={styles.xpText}>{levelInfo.xp}/{levelInfo.xpNeeded} XP</span>
       </div>
 
-      {/* Scene */}
-      <div className={styles.scene}>
-        {/* Sky with gradient layers */}
-        <div className={styles.sky} style={{
-          background: `linear-gradient(175deg, ${skyColors.sky1} 0%, ${skyColors.sky2} 60%, ${seasonData.colors.ground1}33 100%)`,
-        }} />
+      {/* Le jardin de Chipie */}
+      <Stage
+        ref={stageRef}
+        hour={hour} season={season} weather={weather}
+        background={state.equippedBackground} decorations={state.equippedDecorations}
+        accessory={state.equippedAccessory} party={birthdayToday}
+        mood={bunnyMood} quirk={state.quirk}
+        stats={{ faim: state.faim, soif: state.soif, bonheur: state.bonheur, energie: state.energie, proprete: state.proprete }}
+        bubble={bubble}
+        dragKind={drag?.kind ?? null}
+        butterfly={butterfly} parcel={parcel} cake={cake}
+        onStroke={onStroke} onKiss={onKiss} onWake={onWake}
+        onCatchButterfly={catchButterfly} onOpenParcel={openParcel} onBlowCake={blowCake}
+        onGameEnd={onGameEnd}
+      />
 
-        {/* Sun or Moon */}
-        {timeOfDay !== 'nuit' && weather !== 'pluie' && weather !== 'orage' && (
-          <div className={styles.sun} />
-        )}
-        {timeOfDay === 'nuit' && (
-          <div className={styles.moon} />
-        )}
-
-        {/* Weather & season indicator */}
-        <div className={styles.weatherTag}>
-          {weatherData.emoji} {seasonData.emoji}
-        </div>
-
-        {/* Clouds */}
-        {weather !== 'neige' && (
-          <>
-            <div className={styles.cloud1} />
-            <div className={styles.cloud2} />
-            <div className={styles.cloud3} />
-          </>
-        )}
-
-        {/* Rain / Snow */}
-        {(weather === 'pluie' || weather === 'orage') && (
-          <div className={styles.rainContainer}>
-            {sky.rain.map((d, i) => (
-              <div key={i} className={styles.raindrop} style={d} />
-            ))}
-          </div>
-        )}
-        {weather === 'neige' && (
-          <div className={styles.snowContainer}>
-            {sky.snow.map((d, i) => (
-              <div key={i} className={styles.snowflake} style={d}>*</div>
-            ))}
-          </div>
-        )}
-
-        {/* Stars at night */}
-        {timeOfDay === 'nuit' && (
-          <div className={styles.starsContainer}>
-            {sky.stars.map((d, i) => (
-              <div key={i} className={styles.star} style={d} />
-            ))}
-          </div>
-        )}
-
-        {/* Background hills */}
-        <div className={styles.hillBack} style={{
-          background: `${seasonData.colors.ground1}88`,
-        }} />
-        <div className={styles.hillMid} style={{
-          background: `${seasonData.colors.ground1}BB`,
-        }} />
-
-        {/* Trees */}
-        <div className={styles.treeTrunk} style={{ left: '6%' }} />
-        <div className={styles.treeCanopy} style={{ left: '0%', background: season === 'automne' ? '#C0713A' : season === 'hiver' ? '#8B7355' : '#3A7D44' }} />
-        <div className={styles.treeTrunk} style={{ right: '8%' }} />
-        <div className={styles.treeCanopy} style={{ right: '2%', background: season === 'automne' ? '#D4943A' : season === 'hiver' ? '#7A6B55' : '#2D6B35' }} />
-
-        {/* Bush left */}
-        <div className={styles.bush} style={{ left: '2%', background: season === 'automne' ? '#A0784A' : season === 'hiver' ? '#6B6B5A' : '#4A8B52' }} />
-        {/* Bush right */}
-        <div className={styles.bush} style={{ right: '0%', background: season === 'automne' ? '#B08050' : season === 'hiver' ? '#5A5A4E' : '#3D7A42' }} />
-
-        {/* Ground */}
-        <div className={styles.ground} style={{
-          background: `linear-gradient(180deg, ${seasonData.colors.ground1} 0%, ${seasonData.colors.ground2} 100%)`,
-        }}>
-          {/* Grass tufts */}
-          <div className={styles.grassTuft} style={{ left: '8%' }} />
-          <div className={styles.grassTuft} style={{ left: '20%' }} />
-          <div className={styles.grassTuft} style={{ left: '38%' }} />
-          <div className={styles.grassTuft} style={{ left: '55%' }} />
-          <div className={styles.grassTuft} style={{ left: '72%' }} />
-          <div className={styles.grassTuft} style={{ left: '88%' }} />
-
-          {/* Small stones */}
-          <div className={styles.stone} style={{ left: '30%', bottom: '8px' }} />
-          <div className={styles.stone} style={{ right: '25%', bottom: '12px' }} />
-
-          {/* Season-specific ground details */}
-          {season === 'printemps' && (
-            <>
-              <div className={styles.flower} style={{ left: '12%', bottom: '24px' }}>🌸</div>
-              <div className={styles.flower} style={{ left: '35%', bottom: '28px' }}>🌼</div>
-              <div className={styles.flower} style={{ left: '58%', bottom: '20px' }}>🌷</div>
-              <div className={styles.flower} style={{ left: '80%', bottom: '26px' }}>🌸</div>
-              <div className={styles.flower} style={{ left: '48%', bottom: '12px', fontSize: '8px' }}>🌿</div>
-            </>
-          )}
-          {season === 'ete' && (
-            <>
-              <div className={styles.flower} style={{ left: '15%', bottom: '22px' }}>🌻</div>
-              <div className={styles.flower} style={{ left: '70%', bottom: '20px' }}>🌺</div>
-              <div className={styles.flower} style={{ left: '45%', bottom: '14px', fontSize: '8px' }}>🦋</div>
-            </>
-          )}
-          {season === 'automne' && (
-            <>
-              <div className={styles.flower} style={{ left: '18%', bottom: '16px' }}>🍂</div>
-              <div className={styles.flower} style={{ left: '42%', bottom: '20px' }}>🍁</div>
-              <div className={styles.flower} style={{ left: '68%', bottom: '14px' }}>🍂</div>
-              <div className={styles.flower} style={{ left: '85%', bottom: '18px' }}>🍄</div>
-            </>
-          )}
-          {season === 'hiver' && (
-            <>
-              <div className={styles.flower} style={{ left: '20%', bottom: '16px', fontSize: '10px' }}>❄️</div>
-              <div className={styles.flower} style={{ left: '55%', bottom: '20px', fontSize: '8px' }}>❄️</div>
-            </>
-          )}
-        </div>
-
-        {/* Decorations from shop */}
-        {state.equippedDecorations.includes('mushrooms') && (
-          <div className={styles.decoItem} style={{ left: '14%', bottom: '58px' }}>🍄</div>
-        )}
-        {state.equippedDecorations.includes('flowers') && (
-          <div className={styles.decoItem} style={{ right: '18%', bottom: '56px' }}>🌺</div>
-        )}
-        {state.equippedDecorations.includes('ball') && (
-          <div className={styles.decoItem} style={{ left: '24%', bottom: '52px' }}>🎾</div>
-        )}
-        {state.equippedDecorations.includes('carrot_pile') && (
-          <div className={styles.decoItem} style={{ right: '22%', bottom: '52px' }}>🥕</div>
-        )}
-        {state.equippedDecorations.includes('butterflies') && (
-          <>
-            <div className={`${styles.decoItem} ${styles.butterfly}`} style={{ left: '20%', top: '30%' }}>🦋</div>
-            <div className={`${styles.decoItem} ${styles.butterfly}`} style={{ right: '18%', top: '25%' }}>🦋</div>
-          </>
-        )}
-        {state.equippedDecorations.includes('lanterns') && (
-          <>
-            <div className={`${styles.decoItem} ${styles.lanternGlow}`} style={{ left: '5%', top: '22px', fontSize: '20px' }}>🏮</div>
-            <div className={`${styles.decoItem} ${styles.lanternGlow}`} style={{ right: '6%', top: '18px', fontSize: '18px' }}>🏮</div>
-          </>
-        )}
-
-        {/* Speech bubble */}
-        {(dialogue || lastAction) && (
-          <div className={styles.speechBubble}>
-            {lastAction || dialogue}
-          </div>
-        )}
-
-        {/* Chipie */}
-        <div className={`${styles.chipieWrap} ${
-          chipieMood === 'excited' || chipieMood === 'happy' ? styles.chipieHappy :
-          chipieMood === 'sad' ? styles.chipieSad :
-          lastAction ? styles.chipieBounce : ''
-        }`}>
-          <ChipieSvg mood={chipieMood} accessory={state.equippedAccessory} className={styles.chipieSvg} />
-        </div>
-
-        {/* Particles */}
-        {particles.map(p => (
-          <div key={p.id} className={styles.particle} style={{ left: `${p.x}%` }}>
-            {p.emoji}
-          </div>
-        ))}
-
-        {/* Mood tag */}
-        <div className={styles.moodTag}>
-          <span>{mood.emoji}</span>
-          <span>{mood.label}</span>
-        </div>
+      {/* Humeur, météo, saison */}
+      <div className={styles.infoRow}>
+        <span className={styles.infoChip}>{mood.emoji} {mood.label}</span>
+        <span className={styles.infoChip}>{weatherData.emoji} {weatherData.label}</span>
+        <span className={styles.infoChip}>{seasonData.emoji} {seasonData.label}</span>
       </div>
 
       {/* Day info */}
       <p className={styles.dayInfo}>
-        Jour {daysAlive + 1} — {state.totalFed} repas — {seasonData.label} {seasonData.emoji}
+        Jour {daysAlive + 1} — {state.totalFed} repas
       </p>
 
       {/* Achievement notification */}
@@ -701,36 +727,66 @@ export default function TamagotchiPage() {
         {tab === 'soins' && (
           <>
             <div className={styles.actionsGrid}>
-              {[
-                { emoji: '🥬', label: 'Nourrir', onClick: () => setShowFeed(!showFeed) },
-                { emoji: '💧', label: 'Eau', onClick: giveWater },
-                { emoji: '🌾', label: 'Foin', onClick: giveHay },
-                { emoji: '🤗', label: 'Câlin', onClick: petAction },
-                { emoji: '🧹', label: 'Brosser', onClick: brushAction },
-                { emoji: '🎾', label: 'Jouer', onClick: playAction },
-                { emoji: '💤', label: 'Dodo', onClick: sleepAction },
-              ].map(a => (
-                <button key={a.label} className={styles.actionBtn} onClick={a.onClick}>
-                  <span className={styles.actionEmoji}>{a.emoji}</span>
-                  <span className={styles.actionLabel}>{a.label}</span>
-                </button>
-              ))}
+              <button className={styles.actionBtn} onClick={() => { setShowFeed(!showFeed); setShowPlay(false) }}>
+                <span className={styles.actionEmoji}>🥬</span><span className={styles.actionLabel}>Nourrir</span>
+              </button>
+              {dragBtn('water', '💧', 'Eau')}
+              {dragBtn('hay', '🌾', 'Foin')}
+              <button className={styles.actionBtn} onClick={petAction}>
+                <span className={styles.actionEmoji}>🤗</span><span className={styles.actionLabel}>Câlin</span>
+              </button>
+              <button className={styles.actionBtn} onClick={() => startGame('brush')}>
+                <span className={styles.actionEmoji}>🪮</span><span className={styles.actionLabel}>Brosser</span>
+              </button>
+              <button className={styles.actionBtn} onClick={() => { setShowPlay(!showPlay); setShowFeed(false) }}>
+                <span className={styles.actionEmoji}>🎾</span><span className={styles.actionLabel}>Jouer</span>
+              </button>
+              <button className={styles.actionBtn} onClick={sleepAction}>
+                <span className={styles.actionEmoji}>💤</span><span className={styles.actionLabel}>Dodo</span>
+              </button>
             </div>
+            <p className={styles.tip}>💡 Glisse 💧 sur la gamelle, 🌾 sur la mangeoire, un légume sur Chipie. Caresse-la du doigt, touche son nez pour un bisou !</p>
+
+            {/* Caractère */}
+            <div className={styles.persona}>
+              <span className={styles.personaTitle}>{quirk.emoji} Chipie est {quirk.label}</span>
+              <span className={styles.personaText}>{quirk.blurb}</span>
+              {favNames && <span className={styles.personaText}>💚 Elle adore : {favNames}</span>}
+              {hatedName && <span className={styles.personaText}>🙅 Elle n’aime pas : {hatedName}</span>}
+            </div>
+
+            {showPlay && (
+              <div className={styles.foodPanel}>
+                <span className={styles.foodTitle}>À quoi jouer ?</span>
+                <div className={styles.playGrid}>
+                  <button className={styles.playBtn} onClick={() => startGame('ball')}>
+                    <span className={styles.playEmoji}>🎾</span><b>La balle</b><small>Lance, elle court la chercher</small>
+                  </button>
+                  <button className={styles.playBtn} onClick={() => startGame('hide')}>
+                    <span className={styles.playEmoji}>🙈</span><b>Où est Chipie ?</b><small>Retrouve-la dans sa cachette</small>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {showFeed && (
               <div className={styles.foodPanel}>
-                <span className={styles.foodTitle}>Que donner à Chipie ?</span>
+                <span className={styles.foodTitle}>Glisse un aliment sur Chipie</span>
                 <div className={styles.foodGrid}>
                   {foodOptions.map(v => {
                     const cat = CATEGORIES.find(c => c.id === v.categorie)
+                    const fav = state.favFoods.includes(v.id)
                     return (
-                      <button key={v.id} className={styles.foodItem} onClick={() => feed(v)}>
+                      <button key={v.id} className={`${styles.foodItem} ${styles.dragBtn}`}
+                        onPointerDown={e => { if (e.button === 0 || e.pointerType !== 'mouse') beginDrag(e, 'food', v) }}
+                        onClick={e => { if (e.detail === 0) feed(v) }}>
                         <VegetalImage vegetal={v} className={styles.foodImg} />
                         <div className={styles.foodInfo}>
                           <span className={styles.foodName}>{v.nom}</span>
                           <span className={styles.foodCat}>{cat?.emoji} {cat?.nom}</span>
                         </div>
                         {v.restriction === 'a_eviter' && <span className={styles.foodBad}>⚠️</span>}
+                        {fav && <span className={styles.foodBad}>💚</span>}
                       </button>
                     )
                   })}
@@ -836,6 +892,13 @@ export default function TamagotchiPage() {
           </div>
         )}
       </div>
+
+      {/* Objet en train d'être glissé */}
+      {drag && (
+        <div className={styles.ghost} style={{ left: drag.x, top: drag.y }} aria-hidden="true">
+          {drag.kind === 'food' && drag.veg ? <VegetalImage vegetal={drag.veg} className={styles.ghostImg} /> : <span>{drag.kind === 'water' ? '💧' : '🌾'}</span>}
+        </div>
+      )}
     </div>
   )
 }

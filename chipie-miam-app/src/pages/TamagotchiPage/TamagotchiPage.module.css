@@ -1106,3 +1106,63 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.65; }
 }
+
+/* ===== Jardin vivant : infos, caractère, glisser-déposer ===== */
+.infoRow { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; width: 100%; margin-bottom: 4px; }
+.infoChip {
+  padding: 3px 10px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--glass-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+}
+.persona {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: var(--glass-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.personaTitle { font-size: 0.74rem; font-weight: 800; color: var(--text-primary); }
+.personaText { font-size: 0.64rem; color: var(--text-muted); line-height: 1.35; }
+.tip { font-size: 0.62rem; color: var(--text-muted); text-align: center; margin: -4px 0 10px; line-height: 1.4; }
+.dragBtn { touch-action: none; user-select: none; -webkit-user-select: none; }
+.ghost {
+  position: fixed;
+  z-index: 9500;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.6rem;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.35));
+  animation: ghostPop 160ms ease-out;
+}
+.ghostImg { width: 64px; height: 64px; border-radius: 14px; object-fit: cover; }
+@keyframes ghostPop { from { transform: scale(0.6); } }
+.playGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.playBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 12px 8px;
+  text-align: center;
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  background: var(--glass-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.playBtn small { font-size: 0.58rem; color: var(--text-muted); font-weight: 500; }
+.playBtn:active { background: var(--accent-orange-dim); border-color: var(--accent-orange); }
+.playEmoji { font-size: 1.7rem; }

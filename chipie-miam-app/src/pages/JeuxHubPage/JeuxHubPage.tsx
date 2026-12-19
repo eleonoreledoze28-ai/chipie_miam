@@ -21,7 +21,7 @@ const ZONES = [
     emoji: '🏡',
     color: '#E8963A',
     games: [
-      { id: 'tamagotchi', path: '/jeu/tamagotchi',  emoji: '🐰', title: 'Chipie Virtuelle',   desc: 'Nourrissez et chouchoutez Chipie' },
+      { id: 'tamagotchi', path: '/jeu/tamagotchi',  emoji: '🐰', title: 'Chipie Virtuelle',   desc: 'Un jardin vivant : câline, nourris et joue avec Chipie' },
       { id: 'memory',     path: '/jeu/memory',      emoji: '🧠', title: 'Memory',             desc: 'Trouvez les paires image / nom' },
       { id: 'devinette',  path: '/jeu/devinette',   emoji: '📸', title: 'Devinette Photo',    desc: 'Reconnaissez les végétaux' },
       { id: 'colorie',    path: '/jeu/colorie',     emoji: '🎨', title: 'Colorie Chipie',     desc: 'Colorie Chipie comme tu veux !' },
