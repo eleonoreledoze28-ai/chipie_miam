@@ -1,273 +1,481 @@
-import { useRef, useState, useCallback } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import styles from './DessinPage.module.css'
+import { confetti } from '../../services/confetti'
+import { haptic, type HapticKind } from '../../services/haptics'
+import { playSfx, type Sfx } from '../../services/sfx'
+import Strip, { type Reaction } from '../MemoryPage/Strip'
+import { spark } from '../MemoryPage/fx'
+import { Guide } from './Guide'
+import Menu from './Menu'
+import Works from './Works'
+import {
+  PALETTE, RAINBOW, allDone, checkDaily, completeDaily, deleteWork, fmtDate, fmtTime, getDaily, isMuted, isUnlocked,
+  lessonCount, loadBest, loadDone, loadPrefs, loadWorks, markDone, saveBest, savePrefs, saveWork, setMuted,
+  type Daily, type GuideMode, type Prefs, type Work,
+} from './dessin'
+import { colorFn, floodFill } from './floodfill'
+import { LESSONS, lessonOf, type Lesson } from './lessons'
+import css from './DessinPage.module.css'
 
-const STEPS = [
-  { id: 1, label: 'La tête',           desc: 'Trace un grand cercle au centre',              emoji: '⭕', highlights: ['head'] },
-  { id: 2, label: 'Les oreilles',      desc: 'Deux longs ovales vers le haut de la tête',    emoji: '👂', highlights: ['ears'] },
-  { id: 3, label: 'Le corps',          desc: 'Un grand ovale arrondi en bas',                emoji: '🥚', highlights: ['body'] },
-  { id: 4, label: 'Les yeux',          desc: 'Deux petits cercles sur la tête',              emoji: '👁️', highlights: ['eyes'] },
-  { id: 5, label: 'Le nez & bouche',   desc: 'Un petit ovale rose et deux courbes souriantes', emoji: '🐽', highlights: ['nose', 'mouth'] },
-  { id: 6, label: 'Les moustaches',    desc: 'Quatre lignes fines de chaque côté du nez',    emoji: '〰️', highlights: ['whiskers'] },
-  { id: 7, label: 'La queue',          desc: 'Un petit cercle duveteux sur le côté du corps', emoji: '🌸', highlights: ['tail'] },
-]
+const W = 300
+const H = 405
+const PAPER = '#fffaf0'
+const UNDO_MAX = 25
 
-const PALETTE = [
-  { id: 'black',   hex: '#2a1a10' },
-  { id: 'cream',   hex: '#f5f0e8' },
-  { id: 'pink',    hex: '#ffb3c8' },
-  { id: 'dpink',   hex: '#f06080' },
-  { id: 'brown',   hex: '#c89060' },
-  { id: 'orange',  hex: '#f0a050' },
-  { id: 'lav',     hex: '#b8a8f8' },
-  { id: 'mint',    hex: '#80e8b8' },
-  { id: 'yellow',  hex: '#f8e060' },
-  { id: 'sky',     hex: '#80c8f8' },
-  { id: 'red',     hex: '#ff6b6b' },
-  { id: 'green',   hex: '#4cd964' },
-]
+type Screen = 'menu' | 'draw' | 'color' | 'end' | 'works'
+type Tool = 'draw' | 'erase'
 
-type Tool   = 'draw' | 'erase'
-type Screen = 'menu' | 'draw' | 'end'
+const PRAISE = ['Super !', 'Bien joué !', 'Quel talent !', 'Continue comme ça !', 'Magnifique !', 'Bravo !']
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 
-// ── Guide SVG ──────────────────────────────────────────────────────────────
-function GuideSvg({ step, showGuide }: { step: number; showGuide: boolean }) {
-  const doneHl   = STEPS.slice(0, step).flatMap(s => s.highlights)
-  const activeHl = STEPS[step]?.highlights ?? []
-
-  const op = (part: string) => {
-    if (!showGuide) return 0.04
-    if (activeHl.includes(part)) return 0.75
-    if (doneHl.includes(part))   return 0.28
-    return 0.09
-  }
-  const st = (part: string) =>
-    activeHl.includes(part) ? '#e8963a' : doneHl.includes(part) ? '#4cd964' : '#888'
-  const sw = (part: string) => (activeHl.includes(part) ? 3 : 1.5)
-  const cls = (part: string) => (activeHl.includes(part) ? styles.guidePulse : undefined)
-
-  return (
-    <svg viewBox="0 0 200 270" className={styles.guideSvg} aria-hidden="true">
-      {/* Ears */}
-      <ellipse cx="68"  cy="52" rx="24" ry="48" fill="none" stroke={st('ears')} strokeWidth={sw('ears')} opacity={op('ears')} className={cls('ears')} />
-      <ellipse cx="132" cy="52" rx="24" ry="48" fill="none" stroke={st('ears')} strokeWidth={sw('ears')} opacity={op('ears')} className={cls('ears')} />
-      {/* Body */}
-      <ellipse cx="100" cy="212" rx="58" ry="54" fill="none" stroke={st('body')} strokeWidth={sw('body')} opacity={op('body')} className={cls('body')} />
-      {/* Head */}
-      <circle  cx="100" cy="128" r="58" fill="none" stroke={st('head')} strokeWidth={sw('head')} opacity={op('head')} className={cls('head')} />
-      {/* Tail */}
-      <circle  cx="153" cy="197" r="20" fill="none" stroke={st('tail')} strokeWidth={sw('tail')} opacity={op('tail')} className={cls('tail')} />
-      {/* Eyes */}
-      <circle  cx="80"  cy="118" r="13" fill="none" stroke={st('eyes')} strokeWidth={sw('eyes')} opacity={op('eyes')} className={cls('eyes')} />
-      <circle  cx="120" cy="118" r="13" fill="none" stroke={st('eyes')} strokeWidth={sw('eyes')} opacity={op('eyes')} className={cls('eyes')} />
-      {/* Nose */}
-      <ellipse cx="100" cy="146" rx="8" ry="5.5" fill="none" stroke={st('nose')} strokeWidth={sw('nose')} opacity={op('nose')} className={cls('nose')} />
-      {/* Mouth */}
-      <path d="M100,152 Q92,160 88,164"  fill="none" stroke={st('mouth')} strokeWidth={sw('mouth')} opacity={op('mouth')} strokeLinecap="round" className={cls('mouth')} />
-      <path d="M100,152 Q108,160 112,164" fill="none" stroke={st('mouth')} strokeWidth={sw('mouth')} opacity={op('mouth')} strokeLinecap="round" className={cls('mouth')} />
-      {/* Whiskers */}
-      {(['w1','w2','w3','w4'] as const).map((_w, i) => {
-        const pairs: [number,number,number,number][] = [
-          [48,144,86,147],[48,151,86,150],[152,144,114,147],[152,151,114,150],
-        ]
-        const [x1,y1,x2,y2] = pairs[i]
-        return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke={st('whiskers')} strokeWidth={sw('whiskers') * 0.7} opacity={op('whiskers')} className={cls('whiskers')} />
-      })}
-    </svg>
-  )
+interface Result {
+  img: string
+  lesson: Lesson
+  date: string
+  time: number
+  record: boolean
+  chalOk: boolean | null
+  chalMsg: string | null
+  saved: boolean
+  grand: boolean
+  next: string | null
 }
 
-// ── Main component ──────────────────────────────────────────────────────────
 export default function DessinPage() {
-  const navigate    = useNavigate()
-  const canvasRef   = useRef<HTMLCanvasElement>(null)
-  const lastPos     = useRef<{ x: number; y: number } | null>(null)
-  const savedImg    = useRef<string | null>(null)
+  const navigate = useNavigate()
+  const [screen, setScreen] = useState<Screen>('menu')
+  const [done, setDone] = useState(loadDone)
+  const [daily, setDaily] = useState<Daily>(getDaily)
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs)
+  const [best, setBest] = useState(loadBest)
+  const [works, setWorks] = useState<Work[]>(loadWorks)
+  const [lessonId, setLessonId] = useState(LESSONS[0].id)
+  const [step, setStep] = useState(0)
+  const [mode, setMode] = useState<GuideMode>('full')
+  const [challenge, setChallenge] = useState<Daily | null>(null)
+  const [tool, setTool] = useState<Tool>('draw')
+  const [color, setColor] = useState(PALETTE[0])
+  const [peek, setPeek] = useState(false)
+  const [replay, setReplay] = useState(0)
+  const [undoN, setUndoN] = useState(0)
+  const [elapsed, setElapsed] = useState(0)
+  const [muted, setMutedState] = useState(isMuted)
+  const [note, setNote] = useState<string | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const [reaction, setReaction] = useState<Reaction>({ pose: 'sit', mood: 'content', text: null, key: 0 })
 
-  const [screen,    setScreen]    = useState<Screen>('menu')
-  const [step,      setStep]      = useState(0)
-  const [color,     setColor]     = useState('#2a1a10')
-  const [tool,      setTool]      = useState<Tool>('draw')
-  const [showGuide, setShowGuide] = useState(true)
-  const [isDrawing, setIsDrawing] = useState(false)
+  const linesRef = useRef<HTMLCanvasElement>(null)
+  const fillsRef = useRef<HTMLCanvasElement>(null)
+  const fxRef = useRef<HTMLDivElement>(null)
+  const lastPos = useRef<{ x: number; y: number } | null>(null)
+  const undoLines = useRef<ImageData[]>([])
+  const undoFills = useRef<ImageData[]>([])
+  const usedColors = useRef(new Set<string>())
+  const fillCount = useRef(0)
+  const strokeCount = useRef(0)
+  const startAt = useRef(0)
+  const drawSec = useRef(0)
+  const mutedRef = useRef(muted)
+  const reactTimer = useRef(0)
+  const noteTimer = useRef(0)
 
-  const getPos = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current!
-    const rect   = canvas.getBoundingClientRect()
-    return {
-      x: (e.clientX - rect.left) * (canvas.width  / rect.width),
-      y: (e.clientY - rect.top)  * (canvas.height / rect.height),
-    }
+  const lesson = lessonOf(lessonId) ?? LESSONS[0]
+  const cur = lesson.steps[step]
+
+  useEffect(() => { mutedRef.current = muted; setMuted(muted) }, [muted])
+  useEffect(() => () => { window.clearTimeout(reactTimer.current); window.clearTimeout(noteTimer.current) }, [])
+
+  // Chrono (affiché seulement si demandé)
+  const studio = screen === 'draw' || screen === 'color'
+  useEffect(() => {
+    if (!studio || !prefs.chrono) return
+    const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - startAt.current) / 1000)), 1000)
+    return () => window.clearInterval(id)
+  }, [studio, prefs.chrono])
+
+  const sfx = useCallback((k: Sfx, h?: HapticKind) => {
+    if (mutedRef.current) return
+    playSfx(k)
+    if (h) haptic(h)
+  }, [])
+  const cheer = useCallback((pose: Reaction['pose'], mood: Reaction['mood'], text: string | null, ms = 1600) => {
+    window.clearTimeout(reactTimer.current)
+    setReaction(r => ({ pose, mood, text, key: r.key + 1 }))
+    reactTimer.current = window.setTimeout(() => setReaction(r => ({ pose: 'sit', mood: 'content', text: null, key: r.key + 1 })), ms)
+  }, [])
+  const say = useCallback((t: string) => {
+    window.clearTimeout(noteTimer.current)
+    setNote(t)
+    noteTimer.current = window.setTimeout(() => setNote(null), 3200)
   }, [])
 
-  const onPointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+  const sparks = (x: number, y: number, n = 6) => {
+    const layer = fxRef.current
+    if (!layer) return
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random()
+      spark(layer, i % 2 ? '✨' : '⭐', x, y, Math.cos(a) * 36, Math.sin(a) * 36, 12 + Math.random() * 6, 750)
+    }
+  }
+
+  const changePrefs = (patch: Partial<Prefs>) => {
+    const next = { ...prefs, ...patch }
+    setPrefs(next)
+    savePrefs(next)
+    sfx('pop', 'soft')
+  }
+
+  // ---------- Démarrage d'un dessin ----------
+  const start = (id: string, chal: Daily | null) => {
+    const l = lessonOf(id) ?? LESSONS[0]
+    setLessonId(id)
+    setStep(0)
+    setMode(chal ? chal.mode : prefs.mode)
+    setChallenge(chal)
+    setTool('draw')
+    setColor(PALETTE[0])
+    setPeek(false)
+    setReplay(0)
+    setElapsed(0)
+    setUndoN(0)
+    setResult(null)
+    undoLines.current = []
+    undoFills.current = []
+    usedColors.current = new Set()
+    fillCount.current = 0
+    strokeCount.current = 0
+    startAt.current = Date.now()
+    drawSec.current = 0
+    setScreen('draw')
+    sfx('pop', 'tap')
+    cheer('sniff', 'happy', `On commence par : ${l.steps[0].label.toLowerCase()} !`, 2600)
+  }
+
+  const goMenu = () => { setScreen('menu'); setNote(null); sfx('swap', 'soft') }
+
+  // ---------- Dessin à main levée ----------
+  const pos = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const c = linesRef.current!
+    const r = c.getBoundingClientRect()
+    return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) }
+  }
+
+  const pushUndo = (stack: React.RefObject<ImageData[]>, canvas: HTMLCanvasElement) => {
+    const ctx = canvas.getContext('2d')!
+    stack.current.push(ctx.getImageData(0, 0, W, H))
+    if (stack.current.length > UNDO_MAX) stack.current.shift()
+    setUndoN(stack.current.length)
+  }
+
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault()
+    const canvas = linesRef.current!
+    const p = pos(e)
+
+    if (screen === 'color') {
+      const fills = fillsRef.current!
+      const lines = canvas.getContext('2d')!.getImageData(0, 0, W, H)
+      const fctx = fills.getContext('2d')!
+      const before = fctx.getImageData(0, 0, W, H)
+      const target = fctx.getImageData(0, 0, W, H)
+      const n = floodFill(lines, target, Math.round(p.x), Math.round(p.y), colorFn(color, H))
+      if (!n) { sfx('error', 'error'); say('Touche l’intérieur d’une forme 😉'); return }
+      undoFills.current.push(before)
+      if (undoFills.current.length > UNDO_MAX) undoFills.current.shift()
+      setUndoN(undoFills.current.length)
+      fctx.putImageData(target, 0, 0)
+      fillCount.current += 1
+      usedColors.current.add(color)
+      sfx('pop', 'soft')
+      sparks(e.clientX, e.clientY, 5)
+      if (fillCount.current % 4 === 0) cheer('hop', 'happy', pick(PRAISE), 1300)
+      return
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId)
-    setIsDrawing(true)
-    const canvas = canvasRef.current!
-    const ctx    = canvas.getContext('2d')!
-    const pos    = getPos(e)
-    lastPos.current = pos
+    pushUndo(undoLines, canvas)
+    const ctx = canvas.getContext('2d')!
+    lastPos.current = p
     if (tool === 'erase') {
       ctx.globalCompositeOperation = 'destination-out'
-      ctx.beginPath(); ctx.arc(pos.x, pos.y, 14, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2); ctx.fill()
     } else {
       ctx.globalCompositeOperation = 'source-over'
-      ctx.beginPath(); ctx.arc(pos.x, pos.y, 3, 0, Math.PI * 2)
-      ctx.fillStyle = color; ctx.fill()
+      ctx.fillStyle = color
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill()
+      usedColors.current.add(color)
     }
-  }, [getPos, tool, color])
+  }
 
-  const onPointerMove = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || !lastPos.current) return
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (screen !== 'draw' || !lastPos.current) return
     e.preventDefault()
-    const canvas = canvasRef.current!
-    const ctx    = canvas.getContext('2d')!
-    const pos    = getPos(e)
+    const ctx = linesRef.current!.getContext('2d')!
+    const p = pos(e)
     if (tool === 'erase') {
       ctx.globalCompositeOperation = 'destination-out'
-      ctx.beginPath(); ctx.arc(pos.x, pos.y, 14, 0, Math.PI * 2); ctx.fill()
+      ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2); ctx.fill()
     } else {
       ctx.globalCompositeOperation = 'source-over'
       ctx.beginPath()
       ctx.moveTo(lastPos.current.x, lastPos.current.y)
-      ctx.lineTo(pos.x, pos.y)
-      ctx.strokeStyle = color; ctx.lineWidth = 6
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+      ctx.lineTo(p.x, p.y)
+      ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'
       ctx.stroke()
     }
-    lastPos.current = pos
-  }, [isDrawing, getPos, tool, color])
+    lastPos.current = p
+  }
 
-  const onPointerUp = useCallback(() => {
-    setIsDrawing(false)
+  const onUp = () => {
+    if (!lastPos.current) return
     lastPos.current = null
-  }, [])
+    strokeCount.current += 1
+    if (tool === 'draw') sfx('brush', 'soft')
+    if (strokeCount.current % 6 === 0) cheer('sniff', 'happy', pick(PRAISE), 1300)
+  }
 
-  const clearCanvas = useCallback(() => {
-    const canvas = canvasRef.current!
-    canvas.getContext('2d')!.clearRect(0, 0, canvas.width, canvas.height)
-  }, [])
+  const undo = () => {
+    const stack = screen === 'color' ? undoFills : undoLines
+    const canvas = screen === 'color' ? fillsRef.current : linesRef.current
+    const snap = stack.current.pop()
+    if (!snap || !canvas) return
+    canvas.getContext('2d')!.putImageData(snap, 0, 0)
+    setUndoN(stack.current.length)
+    sfx('swap', 'soft')
+    cheer('meh', 'neutral', 'On annule !', 1000)
+  }
 
-  const nextStep = useCallback(() => {
-    if (step < STEPS.length - 1) {
-      setStep(s => s + 1)
-      setTool('draw')
-    } else {
-      savedImg.current = canvasRef.current?.toDataURL() ?? null
-      try { localStorage.setItem('chipie-dessin-done', '1') } catch { /* */ }
-      setScreen('end')
+  const clearLines = () => {
+    const canvas = linesRef.current!
+    pushUndo(undoLines, canvas)
+    canvas.getContext('2d')!.clearRect(0, 0, W, H)
+    sfx('swap', 'tap')
+    cheer('sniff', 'neutral', 'On efface tout, on recommence !', 1500)
+  }
+
+  const togglePeek = () => {
+    if (challenge?.mode === 'none') { say('Pas de triche : c’est un défi sans guide 😉'); sfx('error', 'error'); return }
+    setPeek(p => !p)
+    sfx('pop', 'soft')
+    if (!peek && mode === 'none') cheer('meh', 'neutral', 'Juste un petit coup d’œil !', 1500)
+  }
+
+  // ---------- Étapes ----------
+  const next = (e: React.MouseEvent) => {
+    sparks(e.clientX, e.clientY, 6)
+    if (step < lesson.steps.length - 1) {
+      setStep(step + 1)
+      setReplay(0)
+      setPeek(false)
+      sfx('chime', 'success')
+      cheer('hop', 'happy', pick(PRAISE), 1400)
+      return
     }
-  }, [step])
+    drawSec.current = Math.round((Date.now() - startAt.current) / 1000)
+    setUndoN(undoFills.current.length)
+    setTool('draw')
+    setColor(PALETTE[2])
+    setScreen('color')
+    sfx('collect', 'win')
+    cheer('binky', 'excited', 'Bravo ! Maintenant, colorie-le !', 2800)
+  }
 
-  const startGame = useCallback(() => {
-    setStep(0); setColor('#2a1a10'); setTool('draw'); setShowGuide(true)
-    setScreen('draw')
-  }, [])
+  // ---------- Fin du dessin ----------
+  const compose = () => {
+    const out = document.createElement('canvas')
+    out.width = W; out.height = H
+    const c = out.getContext('2d')!
+    c.fillStyle = PAPER
+    c.fillRect(0, 0, W, H)
+    c.drawImage(fillsRef.current!, 0, 0)
+    c.drawImage(linesRef.current!, 0, 0)
+    return out.toDataURL('image/jpeg', 0.82)
+  }
 
-  // ── Menu ──
-  if (screen === 'menu') return (
-    <div className={styles.page}>
-      <button className={styles.back} onClick={() => navigate('/jeu')}>← Retour</button>
-      <div className={styles.menuScreen}>
-        <span className={styles.menuEmoji}>✏️</span>
-        <h1 className={styles.menuTitle}>Dessin guidé</h1>
-        <p className={styles.menuSubtitle}>Apprends à dessiner Chipie étape par étape !</p>
-        <div className={styles.menuSteps}>
-          {STEPS.map(s => (
-            <div key={s.id} className={styles.menuStep}>
-              <span>{s.emoji}</span>
-              <span>{s.label}</span>
-            </div>
-          ))}
-        </div>
-        <button className={styles.playBtn} onClick={startGame}>C'est parti ! 🐰</button>
-      </div>
+  const finish = () => {
+    const img = compose()
+    const date = new Date().toISOString()
+    const doneNow = markDone(lesson.id)
+    const wasAll = allDone(done)
+    const record = saveBest(lesson.id, drawSec.current)
+
+    let chalOk: boolean | null = null
+    let chalMsg: string | null = null
+    if (challenge && !daily.done && challenge.lesson === lesson.id) {
+      const miss = checkDaily(challenge, { colors: usedColors.current.size, fills: fillCount.current, drawSec: drawSec.current })
+      chalOk = miss === null
+      chalMsg = miss
+      if (chalOk) setDaily(completeDaily(daily))
+    }
+
+    const work: Work = { id: `${Date.now()}`, lesson: lesson.id, date, img, mode, challenge: chalOk === true }
+    const saved = saveWork(work)
+    setWorks(loadWorks())
+    setDone(doneNow)
+    setBest(loadBest())
+
+    const nextLesson = LESSONS.find(l => l.id !== lesson.id && !doneNow.includes(l.id) && isUnlocked(l.id, doneNow))
+    setResult({
+      img, lesson, date, time: drawSec.current, record, chalOk, chalMsg, saved,
+      grand: allDone(doneNow) && !wasAll, next: nextLesson?.id ?? null,
+    })
+    setScreen('end')
+    confetti(chalOk ? 110 : 70)
+    sfx('chime', 'win')
+    cheer('binky', 'excited', chalOk ? 'Défi relevé !' : 'Diplôme obtenu !', 3000)
+  }
+
+  // ---------- Rendu ----------
+  const top = (
+    <div className={css.topBar}>
+      <button className={css.back} onClick={studio ? goMenu : () => navigate('/jeu')}>← {studio ? 'Menu' : 'Retour'}</button>
+      {studio && <span className={css.stepCount}>{screen === 'draw' ? `Étape ${step + 1} / ${lesson.steps.length}` : '🎨 Coloriage'}</span>}
+      {studio && prefs.chrono && <span className={css.timer}>⏱️ {fmtTime(elapsed)}</span>}
+      <span className={css.topSpace} />
+      {screen === 'menu' && (
+        <button className={css.iconBtn} onClick={() => { setScreen('works'); sfx('swap', 'tap') }} aria-label="Mes dessins">🖼️<b>{works.length}</b></button>
+      )}
+      <button className={css.iconBtn} onClick={() => setMutedState(m => !m)} aria-label={muted ? 'Activer le son' : 'Couper le son'}>{muted ? '🔇' : '🔊'}</button>
     </div>
   )
 
-  // ── End ──
-  if (screen === 'end') return (
-    <div className={styles.page}>
-      <div className={styles.endScreen}>
-        <span className={styles.endEmoji}>🌟</span>
-        <h2 className={styles.endTitle}>Bravo ! Tu as dessiné Chipie !</h2>
-        {savedImg.current && (
-          <div className={styles.finalWrap}>
-            <img src={savedImg.current} alt="Mon dessin de Chipie" className={styles.finalImg} />
-          </div>
+  if (screen === 'works') {
+    return (
+      <div className={css.page}>
+        <Works works={works} onBack={goMenu} onNew={goMenu}
+          onDelete={id => { deleteWork(id); setWorks(loadWorks()); sfx('swap', 'tap') }} />
+      </div>
+    )
+  }
+
+  if (screen === 'menu') {
+    return (
+      <div className={css.page}>
+        {top}
+        <div className={css.stripWrap}><Strip reaction={reaction} compact /></div>
+        {note && <div className={css.note}>{note}</div>}
+        <Menu done={done} daily={daily} prefs={prefs} best={best} onPrefs={changePrefs}
+          onStart={id => start(id, null)}
+          onChallenge={() => start(daily.lesson, daily)}
+          onLocked={need => { sfx('error', 'error'); say(`🔒 ${lessonCount(need)} pour débloquer celui-là !`); cheer('meh', 'neutral', 'Bientôt !', 1400) }} />
+        <div className={css.fx} ref={fxRef} aria-hidden="true" />
+      </div>
+    )
+  }
+
+  if (screen === 'end' && result) {
+    const l = result.lesson
+    return (
+      <div className={css.page}>
+        {top}
+        <div className={css.stripWrap}><Strip reaction={reaction} compact /></div>
+        <h2 className={css.endTitle}>{result.chalOk ? '🎯 Défi relevé !' : '🌟 Bravo, tu as dessiné !'}</h2>
+        <img className={css.finalImg} src={result.img} alt={`Mon dessin : ${l.title}`} />
+        {result.chalOk === false && result.chalMsg && <div className={css.chalFail}>🎯 Défi du jour : {result.chalMsg} Tu peux réessayer !</div>}
+        {result.chalOk && <div className={css.chalWin}>✅ Défi du jour réussi · 🔥 {daily.streak} jour{daily.streak > 1 ? 's' : ''}</div>}
+        <div className={css.diploma}>
+          <div className={css.diplomaSeal}>🎓</div>
+          <div className={css.diplomaTitle}>Diplôme de dessinateur</div>
+          <div className={css.diplomaText}>Ce diplôme est décerné pour avoir dessiné</div>
+          <div className={css.diplomaLesson}>{l.emoji} {l.title}</div>
+          <div className={css.diplomaStars}>{'⭐'.repeat(l.level)}</div>
+          <div className={css.diplomaSign}>Chipie, professeure · {fmtDate(result.date)}</div>
+        </div>
+        {result.grand && <div className={css.grand}>🏆 Tu as appris tous les dessins : grand diplôme d’artiste !</div>}
+        {prefs.chrono && (
+          <div className={css.timeLine}>⏱️ Dessin en {fmtTime(result.time)}{result.record ? ' · 🏅 nouveau record !' : ''}</div>
         )}
-        <p className={styles.endDesc}>Super travail d'artiste ! 🎨</p>
-        <div className={styles.endActions}>
-          <button className={styles.playBtn}  onClick={startGame}>Recommencer</button>
-          <button className={styles.menuBtn}  onClick={() => navigate('/jeu')}>Retour aux jeux</button>
+        <div className={css.saveLine}>{result.saved ? '🖼️ Ajouté à « Mes dessins »' : '⚠️ Plus de place pour enregistrer ce dessin'}</div>
+        <div className={css.endActions}>
+          {result.next && <button className={css.playBtn} onClick={() => start(result.next!, null)}>Dessin suivant : {lessonOf(result.next)?.emoji} →</button>}
+          <button className={result.next ? css.menuBtn : css.playBtn} onClick={() => start(l.id, null)}>Recommencer</button>
+          <button className={css.menuBtn} onClick={() => { setScreen('works'); sfx('swap', 'tap') }}>🖼️ Mes dessins</button>
+          <button className={css.menuBtn} onClick={goMenu}>Retour au menu</button>
         </div>
+        <div className={css.fx} ref={fxRef} aria-hidden="true" />
       </div>
-    </div>
-  )
+    )
+  }
 
-  // ── Draw ──
-  const cur      = STEPS[step]
-  const progress = ((step + 1) / STEPS.length) * 100
-
+  // Atelier : dessin puis coloriage (mêmes canvas)
+  const isColor = screen === 'color'
+  const isLast = step === lesson.steps.length - 1
   return (
-    <div className={styles.page}>
-      <div className={styles.topBar}>
-        <button className={styles.back} onClick={() => navigate('/jeu')}>← Retour</button>
-        <span className={styles.stepCount}>Étape {step + 1} / {STEPS.length}</span>
+    <div className={css.page}>
+      {top}
+      <div className={css.stripWrap}><Strip reaction={reaction} compact /></div>
+      {note && <div className={css.note}>{note}</div>}
+      <div className={css.progressWrap}>
+        <div className={css.progressBar} style={{ width: `${isColor ? 100 : ((step + 1) / lesson.steps.length) * 100}%` }} />
       </div>
 
-      <div className={styles.progressWrap}>
-        <div className={styles.progressBar} style={{ width: `${progress}%` }} />
-      </div>
-
-      {/* Drawing area: SVG guide + canvas on top */}
-      <div className={styles.drawingArea}>
-        <GuideSvg step={step} showGuide={showGuide} />
+      <div className={css.drawingArea}>
+        <canvas ref={fillsRef} width={W} height={H} className={css.layer} />
+        {!isColor && <Guide lesson={lesson} step={step} mode={mode} peek={peek} grid={prefs.grid} replay={replay} />}
         <canvas
-          ref={canvasRef}
-          width={300}
-          height={405}
-          className={styles.drawCanvas}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerLeave={onPointerUp}
+          ref={linesRef} width={W} height={H}
+          className={`${css.layer} ${css.drawCanvas} ${isColor ? css.fillCursor : ''}`}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         />
       </div>
 
-      {/* Step info */}
-      <div className={styles.stepInfo}>
-        <span className={styles.stepEmoji}>{cur.emoji}</span>
-        <div>
-          <div className={styles.stepLabel}>{cur.label}</div>
-          <div className={styles.stepDesc}>{cur.desc}</div>
+      {isColor ? (
+        <div className={css.stepInfo}>
+          <span className={css.stepEmoji}>🎨</span>
+          <div>
+            <div className={css.stepLabel}>Colorie ton dessin</div>
+            <div className={css.stepDesc}>Touche l’intérieur d’une forme pour la remplir</div>
+          </div>
         </div>
+      ) : (
+        <div className={css.stepInfo}>
+          <span className={css.stepEmoji}>{cur.emoji}</span>
+          <div className={css.stepText}>
+            <div className={css.stepLabel}>{cur.label}</div>
+            <div className={css.stepDesc}>{cur.desc}</div>
+          </div>
+          {mode !== 'none' && (
+            <button className={css.replayBtn} onClick={() => { setReplay(r => r + 1); sfx('swap', 'soft') }} aria-label="Revoir le tracé">▶ Revoir</button>
+          )}
+        </div>
+      )}
+
+      <div className={css.toolRow}>
+        {!isColor && (
+          <>
+            <button className={`${css.toolBtn} ${tool === 'draw' ? css.toolActive : ''}`} onClick={() => { setTool('draw'); sfx('pop', 'soft') }} aria-label="Crayon">✏️</button>
+            <button className={`${css.toolBtn} ${tool === 'erase' ? css.toolActive : ''}`} onClick={() => { setTool('erase'); sfx('pop', 'soft') }} aria-label="Gomme">🧹</button>
+          </>
+        )}
+        <button className={css.toolBtn} onClick={undo} disabled={undoN === 0} aria-label="Annuler">↩️</button>
+        {!isColor && <button className={css.toolBtn} onClick={clearLines} aria-label="Tout effacer">🗑️</button>}
+        {!isColor && (
+          <button className={`${css.toolBtn} ${peek || mode === 'full' ? css.toolActive : ''}`} onClick={togglePeek} disabled={mode === 'full'} aria-label="Voir le guide">👁️</button>
+        )}
+        {!isColor && (
+          <button className={`${css.toolBtn} ${prefs.grid ? css.toolActive : ''}`} onClick={() => changePrefs({ grid: !prefs.grid })} aria-label="Grille d’aide">📐</button>
+        )}
       </div>
 
-      {/* Tools */}
-      <div className={styles.toolRow}>
-        <button className={`${styles.toolBtn} ${tool === 'draw'  ? styles.toolActive : ''}`} onClick={() => setTool('draw')}>✏️</button>
-        <button className={`${styles.toolBtn} ${tool === 'erase' ? styles.toolActive : ''}`} onClick={() => setTool('erase')}>🧹</button>
-        <button className={styles.toolBtn} onClick={clearCanvas}>🗑️</button>
-        <button className={`${styles.toolBtn} ${showGuide ? styles.toolActive : ''}`} onClick={() => setShowGuide(g => !g)}>👁️</button>
-      </div>
-
-      {/* Palette */}
-      <div className={styles.palette}>
+      <div className={css.palette}>
         {PALETTE.map(p => (
-          <button
-            key={p.id}
-            className={`${styles.swatch} ${color === p.hex && tool === 'draw' ? styles.swatchActive : ''}`}
-            style={{ background: p.hex }}
-            onClick={() => { setColor(p.hex); setTool('draw') }}
-          />
+          <button key={p} className={`${css.swatch} ${color === p && (isColor || tool === 'draw') ? css.swatchActive : ''}`} style={{ background: p }}
+            onClick={() => { setColor(p); setTool('draw'); sfx('pop', 'soft') }} aria-label={`Couleur ${p}`} />
         ))}
+        {isColor && (
+          <button className={`${css.swatch} ${css.rainbow} ${color === RAINBOW ? css.swatchActive : ''}`}
+            onClick={() => { setColor(RAINBOW); sfx('pop', 'soft') }} aria-label="Arc-en-ciel" />
+        )}
+        <label className={`${css.swatch} ${css.custom}`} aria-label="Autre couleur">
+          🎨
+          <input type="color" value={color.startsWith('#') ? color : '#ff7aa8'} onChange={e => { setColor(e.target.value); setTool('draw') }} />
+        </label>
       </div>
 
-      <button className={styles.nextBtn} onClick={nextStep}>
-        {step < STEPS.length - 1 ? 'Étape suivante →' : '✅ Terminer !'}
-      </button>
+      {isColor
+        ? <button className={css.nextBtn} onClick={finish}>✅ J’ai fini !</button>
+        : <button className={css.nextBtn} onClick={next}>{isLast ? '🎨 Passer au coloriage' : 'Étape suivante →'}</button>}
+      <div className={css.fx} ref={fxRef} aria-hidden="true" />
     </div>
   )
 }

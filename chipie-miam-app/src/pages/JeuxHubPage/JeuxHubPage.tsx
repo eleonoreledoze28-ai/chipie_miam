@@ -25,7 +25,7 @@ const ZONES = [
       { id: 'memory',     path: '/jeu/memory',      emoji: '🧠', title: 'Memory',             desc: '5 modes, défi du jour, combos et pouvoirs' },
       { id: 'devinette',  path: '/jeu/devinette',   emoji: '📸', title: 'Devinette Photo',    desc: '4 modes, défi du jour, album et pouvoirs' },
       { id: 'colorie',    path: '/jeu/colorie',     emoji: '🎨', title: 'Colorie Chipie',     desc: '4 dessins, pinceau, motifs et galerie' },
-      { id: 'dessin',     path: '/jeu/dessin',      emoji: '✏️', title: 'Dessin guidé',        desc: 'Apprends à dessiner Chipie étape par étape !' },
+      { id: 'dessin',     path: '/jeu/dessin',      emoji: '✏️', title: 'Dessin guidé',        desc: '8 leçons animées, coloriage et défi du jour' },
       { id: 'taupiniere', path: '/jeu/taupiniere', emoji: '🕳️', title: 'Taupinière', desc: 'Caresse Chipie, mais ne la réveille pas !' },
       { id: 'brosse-moi', path: '/jeu/brosse-moi', emoji: '🪮', title: 'Brosse-moi', desc: 'Brosse Chipie, un moment de douceur' },
     ],
