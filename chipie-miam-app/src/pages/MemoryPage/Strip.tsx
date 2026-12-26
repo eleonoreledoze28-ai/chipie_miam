@@ -25,10 +25,11 @@ interface Props {
   /** pour que les cartes puissent faire voler des étincelles vers elle */
   bunnyRef?: Ref<HTMLDivElement>
   tall?: boolean
+  compact?: boolean
 }
 
 /** Bandeau de jardin avec Chipie qui regarde (et commente) la partie. */
-export default function Strip({ reaction, combo = 0, bunnyRef, tall }: Props) {
+export default function Strip({ reaction, combo = 0, bunnyRef, tall, compact }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const season = useMemo(() => seasonNow(), [])
   const accessory = useMemo(() => equippedAccessory(), [])
@@ -50,7 +51,7 @@ export default function Strip({ reaction, combo = 0, bunnyRef, tall }: Props) {
   }, [])
 
   return (
-    <div className={`${css.strip} ${tall ? css.stripTall : ''}`}>
+    <div className={`${css.strip} ${tall ? css.stripTall : ''} ${compact ? css.stripCompact : ''}`}>
       <Scene hour={hour} season={season} weather="soleil" background={null} decorations={[]} bowl={0.6} hay={0.5}>
         <div className={css.stripLayer}>
           <div className={css.stripBunny} ref={bunnyRef}>
